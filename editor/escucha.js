@@ -40,24 +40,132 @@ async function mostrarEntrada(msg = '') {
       catch (e) { $('entrada-error').textContent = e.message; }
     } });
     $('boton-google').innerHTML = '';
-    google.accounts.id.renderButton($('boton-google'), { theme: 'filled_black', size: 'large', text: 'signin_with', locale: 'es' });
+    google.accounts.id.renderButton($('boton-google'), { theme: 'filled_black', size: 'large', text: 'signin_with', locale: E.aj.idioma === 'en' ? 'en' : 'es' });
   } catch (e) { $('entrada-error').textContent = e.message; }
 }
 
 // ------------------------------------------------------------ estado
-const AJ_DEF = { orden: 'en-es', avance: 'auto', velEs: 1, velEn: 1, vozEs: '', vozEn: '', motor: 'google', gVozEs: '', gVozEn: '', letra: 28, tema: 'auto', pausaEn: 1.5, pausaEs: 4, instrucciones: 'primeras', vecesDictado: 0, mostrarEn: true };
+const AJ_DEF = { orden: 'en-es', avance: 'auto', velEs: 1, velEn: 1, vozEs: '', vozEn: '', motor: 'google', gVozEs: '', gVozEn: '', letra: 28, tema: 'auto', pausaEn: 1.5, pausaEs: 4, instrucciones: 'primeras', vecesDictado: 0, mostrarEn: true, unidad: 'parrafo', idioma: 'es' };
 const E = {
   usuario: null, libros: [], libro: null, caps: [], cap: -1,
-  texto: '', unidades: [], idx: 0, tituloEn: '',
-  modo: 'detenido',          // detenido | leyendo | pausa | dictando | confirmando
+  texto: '', sha: '', base: [], pares: [], unidades: [], idx: 0, tituloEn: '',
+  modo: 'detenido',          // detenido | leyendo | pausa | dictando | confirmando | editando
   fase: null, frase: 0,      // qué idioma y qué oración se está leyendo (para seguir desde ahí)
   aj: { ...AJ_DEF, ...guardado.get('escucha-ajustes', {}) },
   dictado: '', provisorio: '',
 };
 
+// Idioma de la pantalla (la voz y las órdenes siguen en castellano). Ver escucha-i18n.js.
+const T = (t) => window.I18nEscucha ? window.I18nEscucha.t(t, E.aj.idioma) : t;
+function ponerIdioma(id) {
+  E.aj.idioma = id === 'en' ? 'en' : 'es'; guardarAjustes();
+  const en = E.aj.idioma === 'en';
+  document.documentElement.lang = E.aj.idioma;
+  window.I18nEscucha?.aplicar(document.body, E.aj.idioma);
+  document.title = T('Modo escucha · Editor de libros');
+  const b = $('b-idioma');
+  b.textContent = en ? '🌐 Español' : '🌐 English'; b.lang = en ? 'es' : 'en';
+  b.title = en ? 'Ver la pantalla en castellano' : 'Show the screen in English';
+  actualizarBotones(); pintarMic(); llenarVoces();
+  $('posicion').textContent = textoPosicion();
+  if (E.ultimoEstado) estado(E.ultimoEstado);
+  if (E.unidades.length) mostrarUnidad();
+}
+
 // ------------------------------------------------------------ texto (emparejar.js)
 const { bloques, armarUnidades: emparejar } = window.Emparejar;
 const armarUnidades = (texto, pares, tituloEn) => emparejar(texto, pares, tituloEn, E.cap + 1);
+const { plano } = window.Emparejar;
+
+// ------------------------------------------------------------ leer de a una o dos oraciones
+// Corta un texto en oraciones (posiciones [ini, fin]). No corta en abreviaturas («Sr.», «Jr.»),
+// en iniciales («M. S. Irani») ni si lo que sigue empieza en minúscula.
+const ABREVIATURAS = new Set(['sr', 'sra', 'srta', 'dr', 'dra', 'jr', 'st', 'mr', 'mrs', 'ms', 'mt', 'p', 'pp', 'pág', 'págs', 'ej', 'etc', 'aprox', 'núm', 'vol', 'cap', 'vs', 'av', 'gral', 'no', 'nos', 'co', 'ltd']);
+function cortesOraciones(s) {
+  const out = []; let desde = 0;
+  const re = /[.!?…]+(?:[”"’»)\]*_]|\[\^[^\]\s]+\])*(?=\s)/g; let m;
+  while ((m = re.exec(s))) {
+    const fin = m.index + m[0].length;
+    if (m[0][0] === '.' && !/^\.{2,}/.test(m[0])) {
+      const pal = s.slice(0, m.index).match(/[\p{L}º]+$/u)?.[0];
+      if (pal && ((pal.length === 1 && /\p{Lu}/u.test(pal)) || ABREVIATURAS.has(pal.toLowerCase()))) continue;
+    }
+    const sig = s.slice(fin).match(/^\s+(?:>\s*)?[*_]*(\S)/);
+    if (!sig || !/[\p{Lu}¿¡“"«'(\[\d—–-]/u.test(sig[1])) continue;
+    out.push([desde, fin]); desde = fin;
+  }
+  out.push([desde, s.length]);
+  return out.map(([a, z]) => { while (a < z && /\s/.test(s[a])) a++; return [a, z]; }).filter(([a, z]) => s.slice(a, z).trim());
+}
+// Las oraciones muy cortas («¡Sí!») van con la siguiente.
+function juntarCortas(lista, largo) {
+  const out = [];
+  for (const x of lista) {
+    const prev = out[out.length - 1];
+    if (prev && prev.corta && prev.bloque === x.bloque) { prev.fin = x.fin; prev.n += 1; prev.corta = largo(prev) < 25; continue; }
+    out.push({ ...x, n: 1, corta: largo(x) < 25 });
+  }
+  if (out.length > 1 && out[out.length - 1].corta && out[out.length - 2].bloque === out[out.length - 1].bloque) { const u = out.pop(); out[out.length - 1].fin = u.fin; }
+  return out;
+}
+// De las unidades por párrafo arma unidades más chicas: una o dos oraciones del castellano, con
+// las oraciones del inglés que les corresponden (una por una si hay tantas como en castellano;
+// si no, por la proporción del texto).
+function subdividir(base) {
+  const n = E.aj.unidad === '1' ? 1 : E.aj.unidad === '2' ? 2 : 0;
+  const entero = (u, i) => ({ ...u, padre: i, parte: 0, partes: 1 });
+  if (!n) return base.map(entero);
+  const out = [];
+  base.forEach((u, i) => {
+    if (u.titulo) { out.push(entero(u, i)); return; }
+    let es = [];
+    u.es.forEach((b, kb) => {
+      if (b.tipo !== 'parrafo' || /^:::/.test(b.md)) { es.push({ bloque: kb, ini: b.ini, fin: b.fin, tipo: b.tipo }); return; }
+      cortesOraciones(b.md).forEach(([a, z]) => es.push({ bloque: kb, ini: b.ini + a, fin: b.ini + z, tipo: b.tipo }));
+    });
+    es = juntarCortas(es, (x) => plano(E.texto.slice(x.ini, x.fin)).length);
+    let en = cortesOraciones(u.en || '').map(([a, z]) => ({ bloque: 0, ini: a, fin: z }));
+    en = juntarCortas(en, (x) => x.fin - x.ini);
+    const txtEn = (xs) => xs.map((x) => u.en.slice(x.ini, x.fin).trim()).join(' ');
+    if (!es.length) {
+      for (let k = 0; k < en.length; k += n) out.push({ es: [], en: txtEn(en.slice(k, k + n)), k: u.k, padre: i });
+      if (!en.length) out.push(entero(u, i));
+      return;
+    }
+    // grupos de n oraciones, sin mezclar bloques distintos
+    const grupos = [];
+    es.forEach((x, k) => { const g = grupos[grupos.length - 1]; if (g && g.length < n && g[0].bloque === x.bloque) g.push(x); else grupos.push([x]); });
+    const enDe = grupos.map(() => []);
+    if (en.length === es.length) {
+      let k = 0; grupos.forEach((g, gi) => g.forEach(() => { enDe[gi].push(en[k++]); }));
+    } else if (en.length) {
+      const largo = (x) => x.fin - x.ini;
+      const totEs = es.reduce((a, x) => a + largo(x), 0), totEn = en.reduce((a, x) => a + largo(x), 0);
+      const lim = []; let acc = 0; grupos.forEach((g) => { acc += g.reduce((a, x) => a + largo(x), 0); lim.push(acc / totEs); });
+      let accEn = 0;
+      en.forEach((x) => { const medio = (accEn + largo(x) / 2) / totEn; accEn += largo(x); let gi = lim.findIndex((l) => medio < l); if (gi < 0) gi = grupos.length - 1; enDe[gi].push(x); });
+    }
+    grupos.forEach((g, gi) => out.push({
+      es: g.map((x) => { const md = E.texto.slice(x.ini, x.fin); return { md, t: plano(md), ini: x.ini, fin: x.fin, tipo: x.tipo }; }),
+      en: txtEn(enDe[gi]), k: u.k, padre: i,
+    }));
+  });
+  // número de parte dentro de cada párrafo
+  out.forEach((x, k) => { x.parte = k > 0 && out[k - 1].padre === x.padre ? out[k - 1].parte + 1 : 0; });
+  for (let k = out.length - 1; k >= 0; k--) out[k].partes = k < out.length - 1 && out[k + 1].padre === out[k].padre ? out[k + 1].partes : out[k].parte + 1;
+  return out;
+}
+// Vuelve a armar las unidades (al cambiar el texto o «leer de a…»), quedándose en el mismo lugar.
+function rearmar(lugar) {
+  const u = E.unidades[E.idx];
+  const donde = lugar || (u ? { padre: u.padre, parte: u.parte } : { padre: 0, parte: 0 });
+  E.base = armarUnidades(E.texto, E.pares, E.tituloEn);
+  E.unidades = subdividir(E.base);
+  let i = E.unidades.findIndex((x) => x.padre === donde.padre && x.parte === donde.parte);
+  if (i < 0) i = E.unidades.findIndex((x) => x.padre === donde.padre);
+  if (i < 0) i = Math.min(donde.padre || 0, E.unidades.length - 1);
+  E.idx = Math.max(0, i); E.fase = null; E.frase = 0; E.terminada = false;
+}
 
 // ------------------------------------------------------------ voz que lee
 // Dos motores: «google» (voces naturales, generadas en el servidor y guardadas en el navegador
@@ -91,14 +199,15 @@ function llenarVoces() {
       vs.forEach((v) => sel.add(new Option(`${v.name} (${v.lang})`, v.name)));
       lista = vs.map((v) => v.name);
     }
-    if (!lista.length) sel.add(new Option('(no hay voces en este idioma)', ''));
+    if (!lista.length) sel.add(new Option(T('(no hay voces en este idioma)'), ''));
     sel.value = lista.includes(actual) ? actual : (lista[0] || '');
   };
   llenar($('aj-voz-es'), 'es', g ? E.aj.gVozEs : E.aj.vozEs);
   llenar($('aj-voz-en'), 'en', g ? E.aj.gVozEn : E.aj.vozEn);
   const m = $('aj-motor');
   m.options[0].disabled = !(vocesGoogle && vocesGoogle.length);
-  m.options[0].textContent = vocesGoogle && vocesGoogle.length ? 'Voces naturales (Google)' : 'Voces naturales (Google) — no configuradas';
+  m.options[0].textContent = T(vocesGoogle && vocesGoogle.length ? 'Voces naturales (Google)' : 'Voces naturales (Google) — no configuradas');
+  m.options[1].textContent = T('Voces del navegador');
   m.value = g ? 'google' : 'navegador';
 }
 if (sintesis) { cargarVoces(); sintesis.onvoiceschanged = cargarVoces; }
@@ -295,18 +404,26 @@ const senal = {
 // Las instrucciones habladas del dictado: las primeras veces (o siempre, o nunca, según Ajustes).
 const conInstrucciones = () => E.aj.instrucciones === 'siempre' || (E.aj.instrucciones === 'primeras' && E.aj.vecesDictado < 3);
 async function decir(t) { estado(t); await hablar(t, 'es'); }
-function estado(t) { $('estado').textContent = t; }
+function estado(t) { E.ultimoEstado = t; $('estado').textContent = T(t); }
 
 // ------------------------------------------------------------ lectura
 function mostrarUnidad() {
   const u = E.unidades[E.idx];
   $('txt-en').textContent = u?.en || '';
-  if (u && !u.en) $('txt-en').innerHTML = '<span class="vacio">(no hay original emparejado para este párrafo)</span>';
-  $('txt-es').textContent = u ? (u.leerEs || u.es.map((b) => b.t).join('\n\n')) : '';
-  if (u && !u.es.length) $('txt-es').innerHTML = '<span class="vacio">(este párrafo del original no tiene traducción)</span>';
+  if (u && !u.en) $('txt-en').innerHTML = `<span class="vacio">${T('(no hay original emparejado para este párrafo)')}</span>`;
+  $('txt-es').textContent = u ? (u.leerEs || u.es.map((b) => b.t).join(E.aj.unidad === 'parrafo' ? '\n\n' : ' ')) : '';
+  if (u && !u.es.length) $('txt-es').innerHTML = `<span class="vacio">${T('(este párrafo del original no tiene traducción)')}</span>`;
   $('caja-en').hidden = !E.aj.mostrarEn;
-  $('posicion').textContent = E.caps[E.cap] ? `${E.caps[E.cap].titulo} · párrafo ${E.idx + 1} de ${E.unidades.length}` : '';
-  guardado.set(`escucha:${E.libro}`, { cap: E.caps[E.cap]?.ruta, idx: E.idx });
+  $('b-corregir-caja').hidden = !(u && u.es.length);
+  $('posicion').textContent = textoPosicion();
+  guardado.set(`escucha:${E.libro}`, { cap: E.caps[E.cap]?.ruta, par: u?.padre ?? 0, parte: u?.parte ?? 0 });
+}
+function textoPosicion() {
+  const u = E.unidades[E.idx]; if (!E.caps[E.cap] || !u) return '';
+  const en = E.aj.idioma === 'en';
+  let t = `${E.caps[E.cap].titulo} · ${en ? 'paragraph' : 'párrafo'} ${u.padre + 1} ${en ? 'of' : 'de'} ${E.base.length}`;
+  if (u.partes > 1) t += ` · ${en ? 'part' : 'parte'} ${u.parte + 1} ${en ? 'of' : 'de'} ${u.partes}`;
+  return t;
 }
 function marcarIdioma(f) {
   $('caja-en').classList.toggle('activa', f === 'en');
@@ -377,15 +494,34 @@ function irA(i) {
   if (i >= E.unidades.length) { decir('Es el último párrafo del capítulo. Decí «capítulo siguiente».'); return; }
   E.idx = i; E.fase = null; E.frase = 0; mostrarUnidad(); leer();
 }
+function irParrafo(d) {
+  const u = E.unidades[E.idx]; if (!u) return;
+  let destino = d > 0 ? u.padre + 1 : (u.parte > 0 ? u.padre : u.padre - 1);
+  const i = E.unidades.findIndex((x) => x.padre >= destino);
+  if (destino < 0) { irA(-1); return; }
+  irA(i < 0 ? E.unidades.length : i);
+}
+function cambiarUnidad(v) {
+  const leyendo = E.modo === 'leyendo';
+  callar();
+  const u = E.unidades[E.idx];
+  E.aj.unidad = v; guardarAjustes(); pintarAjustes();
+  rearmar(u ? { padre: u.padre, parte: 0 } : null); mostrarUnidad();
+  const msg = v === '1' ? 'De a una oración.' : v === '2' ? 'De a dos oraciones.' : 'Párrafos completos.';
+  E.modo = 'pausa'; actualizarBotones();
+  decir(msg).then(() => { if (leyendo) leer(); });
+}
 function detenerTodo() { callar(); E.modo = 'detenido'; }
 
 // ------------------------------------------------------------ comentar por voz
-function empezarDictado() {
+function empezarDictado(conTeclado = false) {
   if (!E.unidades[E.idx]?.es.length) { decir('Este párrafo no tiene traducción para comentar.'); return; }
   callar();
   E.modo = 'dictando'; E.dictado = ''; E.provisorio = '';
   $('dictado').hidden = false; $('dictado-teclado').value = ''; pintarDictado(); actualizarBotones();
-  if (!reconocimiento) {
+  $('dictado').scrollIntoView({ block: 'nearest' });
+  if (conTeclado || !Reconocimiento) $('dictado-teclado').focus();
+  if (!Reconocimiento) {
     estado('Escribí tu comentario y tocá Guardar (este navegador no reconoce la voz).');
     $('dictado-teclado').focus(); return;
   }
@@ -394,12 +530,12 @@ function empezarDictado() {
   if (conInstrucciones()) decir('Dictá tu comentario. Para terminar, decí: listo.').then(listo);
   else { estado('Te escucho…'); listo(); }
 }
+// Lo dictado se escribe en el mismo cuadro donde se puede escribir o corregir con el teclado.
 function pintarDictado() {
-  $('txt-dictado').innerHTML = '';
-  const a = document.createElement('span'); a.textContent = E.dictado;
-  const b = document.createElement('span'); b.className = 'provisorio'; b.textContent = E.provisorio ? ' ' + E.provisorio : '';
-  $('txt-dictado').append(a, b);
+  if ($('dictado-teclado').value !== E.dictado) $('dictado-teclado').value = E.dictado;
+  $('txt-dictado').textContent = E.provisorio ? '… ' + E.provisorio : '';
 }
+$('dictado-teclado').addEventListener('input', (e) => { E.dictado = e.target.value; });
 // «coma», «punto»… -> signos
 function puntuar(t) {
   let s = ' ' + t + ' ';
@@ -416,7 +552,7 @@ function puntuar(t) {
   return s;
 }
 async function terminarDictado() {
-  const t = puntuar(($('dictado-teclado').value.trim() ? $('dictado-teclado').value : E.dictado).trim());
+  const t = puntuar(E.dictado.trim());
   E.dictado = t; E.provisorio = ''; pintarDictado();
   if (!t) { E.modo = 'dictando'; await decir(conInstrucciones() ? 'No escuché nada. Probá de nuevo, o decí «cancelar».' : 'No escuché nada.'); senal.escucho(); return; }
   E.modo = 'confirmando'; actualizarBotones();
@@ -424,11 +560,13 @@ async function terminarDictado() {
   if (E.modo === 'confirmando') { senal.confirmar(); estado('¿Lo guardo? Decí «guardar», «de nuevo» o «cancelar».'); }
 }
 async function guardarComentario() {
-  const t = puntuar(($('dictado-teclado').value.trim() ? $('dictado-teclado').value : E.dictado).trim());
+  E.dictado = $('dictado-teclado').value;
+  const t = puntuar(E.dictado.trim());
   if (!t) { decir('El comentario está vacío.'); return; }
   const u = E.unidades[E.idx];
-  const cita = u.es[0].md.slice(0, 1000);
-  const i = E.texto.indexOf(cita);
+  const ini0 = u.es[0].ini, fin0 = u.es[u.es.length - 1].fin;
+  const cita = E.texto.slice(ini0, fin0).slice(0, 1000);
+  const i = E.texto.slice(ini0, ini0 + cita.length) === cita ? ini0 : E.texto.indexOf(cita);
   try {
     estado('Guardando…');
     await api('/api/comentarios', { metodo: 'POST', cuerpo: {
@@ -436,7 +574,7 @@ async function guardarComentario() {
       antes: i >= 0 ? E.texto.slice(Math.max(0, i - 40), i) : '', despues: i >= 0 ? E.texto.slice(i + cita.length, i + cita.length + 40) : '',
       pos: i >= 0 ? i : undefined,
     } });
-    $('dictado').hidden = true; E.dictado = ''; E.modo = 'pausa'; actualizarBotones();
+    $('dictado').hidden = true; E.dictado = ''; $('dictado-teclado').value = ''; E.modo = 'pausa'; actualizarBotones();
     senal.guardado();
     const instr = conInstrucciones(); E.aj.vecesDictado++; guardarAjustes();
     if (instr) await decir('Guardado. Decí «seguir» para continuar, o «repetir».');
@@ -449,6 +587,69 @@ function cancelarDictado() {
   const instr = conInstrucciones(); E.aj.vecesDictado++; guardarAjustes();
   if (instr) decir('Descartado. Decí «seguir» para continuar.'); else estado('Descartado.');
 }
+
+// ------------------------------------------------------------ corregir el texto con el teclado
+// Abre el castellano de lo que se está leyendo (el párrafo o las oraciones) para cambiarlo, y lo
+// guarda en el capítulo como una corrección más (el equipo la ve en el editor, en Cambios).
+function empezarEdicion() {
+  const u = E.unidades[E.idx];
+  if (!u?.es.length) { decir('Acá no hay texto en castellano para corregir.'); return; }
+  callar();
+  const ini = u.es[0].ini, fin = u.es[u.es.length - 1].fin;
+  E.edicion = { ini, fin, original: E.texto.slice(ini, fin) };
+  E.modo = 'editando'; actualizarBotones();
+  $('dictado').hidden = true; $('edicion').hidden = false;
+  const ta = $('edicion-texto'); ta.value = E.edicion.original;
+  ta.rows = Math.min(14, Math.max(4, Math.ceil(ta.value.length / 60)));
+  $('edicion').scrollIntoView({ block: 'nearest' });
+  ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+  estado('Corregí el texto y tocá «Guardar corrección» (o Ctrl + Enter). Esc para cancelar.');
+}
+function cerrarEdicion() {
+  $('edicion').hidden = true; E.edicion = null; E.modo = 'pausa'; actualizarBotones();
+  $('b-leer').focus();
+}
+function cancelarEdicion() { callar(); cerrarEdicion(); senal.descartado(); estado('Corrección cancelada. Decí «seguir» para continuar.'); }
+async function guardarEdicion() {
+  if (!E.edicion) return;
+  callar();
+  const nuevo = $('edicion-texto').value.replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim();
+  if (nuevo === E.edicion.original.trim()) { cerrarEdicion(); estado('No hubo cambios.'); return; }
+  if (!nuevo) { await decir('El texto quedó vacío. Escribí algo o tocá «Cancelar».'); return; }
+  const ruta = E.caps[E.cap].ruta;
+  estado('Guardando…');
+  for (let intento = 0; intento < 3; intento++) {
+    let { ini, fin, original } = E.edicion;
+    if (E.texto.slice(ini, fin) !== original) {
+      const p = E.texto.indexOf(original);
+      if (p < 0) { await decir('Alguien cambió este mismo texto mientras lo corregías. Copiá tu versión, tocá «Cancelar» y volvé a abrirlo.'); return; }
+      ini = p; fin = p + original.length;
+    }
+    const texto = E.texto.slice(0, ini) + nuevo + E.texto.slice(fin);
+    try {
+      const r = await api('/api/archivo', { metodo: 'PUT', cuerpo: { ruta, texto, sha: E.sha, mensaje: `Corrección desde el modo escucha en ${ruta.split('/').pop()}` } });
+      E.texto = texto; E.sha = r.sha;
+      const u = E.unidades[E.idx];
+      cerrarEdicion();
+      rearmar({ padre: u.padre, parte: u.parte }); mostrarUnidad();
+      senal.guardado();
+      await decir('Corrección guardada. Decí «castellano» para escucharla, o «seguir».');
+      return;
+    } catch (e) {
+      if (e.status === 409) {   // otro guardó antes: se trae lo último y se vuelve a aplicar la corrección
+        const a = await api(`/api/archivo?ruta=${encodeURIComponent(ruta)}`).catch(() => null);
+        if (a) { E.texto = a.texto; E.sha = a.sha; continue; }
+      }
+      await decir('No se pudo guardar: ' + e.message + '. Probá de nuevo.');
+      return;
+    }
+  }
+}
+$('b-corregir').onclick = () => empezarEdicion();
+$('b-corregir-caja').onclick = () => empezarEdicion();
+$('b-ed-guardar').onclick = () => guardarEdicion();
+$('b-ed-cancelar').onclick = () => cancelarEdicion();
+$('b-ed-escuchar').onclick = () => { callar(); hablar(plano($('edicion-texto').value), 'es'); };
 
 // ------------------------------------------------------------ órdenes por voz
 const Reconocimiento = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -463,13 +664,19 @@ function comando(t) {
   if (!c) return false;
   if (PARAR.test(c)) { pausar(); return true; }
   if (/^(seguir|segui|sigue|continuar|continua|continuemos|dale|adelante|empezar|empeza|comenzar|leer|lee)$/.test(c)) { seguir(); return true; }
-  if (/^(siguiente|proximo|el siguiente|el proximo|siguiente parrafo|proximo parrafo)$/.test(c)) { irA(E.idx + 1); return true; }
-  if (/^(anterior|atras|volver|el anterior|parrafo anterior|volver atras)$/.test(c)) { irA(E.idx - 1); return true; }
+  if (/^(siguiente parrafo|proximo parrafo|parrafo siguiente)$/.test(c)) { irParrafo(1); return true; }
+  if (/^(parrafo anterior)$/.test(c)) { irParrafo(-1); return true; }
+  if (/^(siguiente|proximo|el siguiente|el proximo|siguiente oracion|proxima oracion)$/.test(c)) { irA(E.idx + 1); return true; }
+  if (/^(anterior|atras|volver|el anterior|oracion anterior|volver atras)$/.test(c)) { irA(E.idx - 1); return true; }
+  if (/^(editar|editar texto|editar el texto|corregir texto|corregir el texto|cambiar el texto|escribir)$/.test(c)) { empezarEdicion(); return true; }
+  if (/^(de a una oracion|una oracion|oracion por oracion|de a una)$/.test(c)) { cambiarUnidad('1'); return true; }
+  if (/^(de a dos oraciones|dos oraciones|de a dos)$/.test(c)) { cambiarUnidad('2'); return true; }
+  if (/^(parrafos completos|parrafo completo|de a un parrafo|parrafos|parrafo entero|parrafos enteros)$/.test(c)) { cambiarUnidad('parrafo'); return true; }
   if (/^(repetir|repeti|repite|otra vez|de nuevo|repetir parrafo)$/.test(c)) { callar(); E.fase = null; E.frase = 0; leer(); return true; }
   if (/^(ingles|en ingles|el ingles|original|el original|leer el original|lee el original|otra vez el ingles)$/.test(c)) { callar(); leer({ solo: 'en' }); return true; }
   if (/^(castellano|en castellano|espanol|en espanol|traduccion|la traduccion|leer la traduccion|otra vez el castellano)$/.test(c)) { callar(); leer({ solo: 'es' }); return true; }
   if (/^(comentar|comentario|hacer un comentario|correccion|corregir|sugerencia|sugerir|anotar|nota)$/.test(c)) { empezarDictado(); return true; }
-  if (/^(donde estoy|donde estamos|en que parte estoy|posicion)$/.test(c)) { callar(); E.modo = 'pausa'; decir(`${E.caps[E.cap].titulo}. Párrafo ${E.idx + 1} de ${E.unidades.length}.`); return true; }
+  if (/^(donde estoy|donde estamos|en que parte estoy|posicion)$/.test(c)) { callar(); E.modo = 'pausa'; decir(`${E.caps[E.cap].titulo}. Párrafo ${E.unidades[E.idx].padre + 1} de ${E.base.length}.${E.unidades[E.idx].partes > 1 ? ` Parte ${E.unidades[E.idx].parte + 1} de ${E.unidades[E.idx].partes}.` : ''}`); return true; }
   if (/^(mas lento|mas despacio|lento)$/.test(c)) { velocidad(-0.1); return true; }
   if (/^(mas rapido|rapido|mas ligero)$/.test(c)) { velocidad(0.1); return true; }
   if (/^(capitulo siguiente|proximo capitulo|siguiente capitulo)$/.test(c)) { abrirCapitulo(E.cap + 1, true); return true; }
@@ -489,6 +696,7 @@ function alResultado(ev) {
   // Mientras habla la voz (o justo después) el micrófono puede oírla: solo se aceptan
   // órdenes cortas para detener. Con auriculares no pasa.
   const ocupado = hablando || Date.now() - finHabla < 700;
+  if (E.modo === 'editando') return;   // se está escribiendo: la voz no da órdenes
   if (E.modo === 'dictando') {
     if (ocupado) return;
     if (final) {
@@ -513,7 +721,7 @@ function alResultado(ev) {
   }
   const texto = (final || provisorio).trim();
   if (!texto) return;
-  $('oido').textContent = `Oí: «${texto}»`;
+  $('oido').textContent = T(`Oí: «${texto}»`);
   if (E.esperaHasta && !hablando) E.esperaHasta = Math.max(E.esperaHasta, Date.now() + 2500);
   if (ocupado) {
     // con la voz hablando: solo «pausa», y solo si es una palabra o dos
@@ -542,11 +750,14 @@ function apagarMic(msg) {
   estado(msg); $('oido').textContent = '';
   if (E.modo !== 'leyendo') decir(msg);
 }
+function pintarMic() {
+  $('b-microfono').setAttribute('aria-pressed', micActivo ? 'true' : 'false');
+  $('b-microfono').textContent = T(micActivo ? '🎙 Micrófono encendido' : '🎙 Micrófono apagado');
+}
 function activarMicrofono(si) {
   if (!Reconocimiento) { estado('Este navegador no reconoce la voz: usá Chrome, Edge o Safari. Mientras tanto, botones y teclado.'); return; }
   micActivo = si;
-  $('b-microfono').setAttribute('aria-pressed', si ? 'true' : 'false');
-  $('b-microfono').textContent = si ? '🎙 Micrófono encendido' : '🎙 Micrófono apagado';
+  pintarMic();
   guardado.set('escucha-mic', si);
   clearTimeout(reiniciar);
   if (!si) { $('oido').textContent = ''; try { reconocimiento?.abort(); } catch { /* nada */ } return; }
@@ -554,7 +765,7 @@ function activarMicrofono(si) {
   if (!reconocimiento) {
     reconocimiento = new Reconocimiento();
     reconocimiento.lang = 'es-AR'; reconocimiento.continuous = true; reconocimiento.interimResults = true; reconocimiento.maxAlternatives = 1;
-    reconocimiento.onstart = () => { micInicio = Date.now(); micOyo = false; $('oido').textContent = '🎙 Escuchando…'; };
+    reconocimiento.onstart = () => { micInicio = Date.now(); micOyo = false; $('oido').textContent = T('🎙 Escuchando…'); };
     reconocimiento.onresult = (ev) => { micOyo = true; micCortes = 0; alResultado(ev); };
     reconocimiento.onerror = (e) => {
       micError = e.error;
@@ -628,7 +839,7 @@ async function abrirLibro(id, capRuta) {
   const ult = guardado.get(`escucha:${id}`, {});
   let i = E.caps.findIndex((c) => c.ruta === (capRuta || ult.cap));
   if (i < 0) i = 0;
-  await abrirCapitulo(i, false, capRuta ? 0 : (ult.cap === E.caps[i]?.ruta ? ult.idx : 0));
+  await abrirCapitulo(i, false, capRuta || ult.cap !== E.caps[i]?.ruta ? 0 : { padre: ult.par ?? ult.idx ?? 0, parte: ult.parte || 0 });
 }
 
 async function abrirCapitulo(i, leerAlAbrir = false, idx = 0) {
@@ -638,10 +849,10 @@ async function abrirCapitulo(i, leerAlAbrir = false, idx = 0) {
   estado('Cargando el capítulo…');
   const ruta = E.caps[i].ruta;
   const [a, o] = await Promise.all([api(`/api/archivo?ruta=${encodeURIComponent(ruta)}`), api(`/api/original?ruta=${encodeURIComponent(ruta)}`).catch(() => ({ pares: [] }))]);
-  E.texto = a.texto; E.tituloEn = o.titulo || '';
-  E.unidades = armarUnidades(a.texto, o.pares || [], o.titulo);
-  E.sinOriginal = !(o.pares || []).length;
-  E.idx = Math.min(Math.max(0, idx || 0), E.unidades.length - 1); E.fase = null; E.frase = 0; E.terminada = false;
+  E.texto = a.texto; E.sha = a.sha; E.tituloEn = o.titulo || ''; E.pares = o.pares || [];
+  E.sinOriginal = !E.pares.length;
+  E.unidades = [];
+  rearmar(typeof idx === 'object' && idx ? idx : { padre: idx || 0, parte: 0 });
   $('ir-editor').href = `/?libro=${encodeURIComponent(E.libro)}&cap=${encodeURIComponent(ruta)}`;
   mostrarUnidad(); actualizarBotones();
   const aviso = E.sinOriginal ? ' Este capítulo no tiene el original emparejado: se lee solo la traducción.' : '';
@@ -657,8 +868,9 @@ $('b-salir').onclick = async () => { await api('/api/salir', { metodo: 'POST' })
 function actualizarBotones() {
   const b = $('b-leer');
   b.textContent = E.modo === 'leyendo' ? '⏸ Pausa' : (E.modo === 'pausa' ? '▶ Seguir' : '▶ Empezar');
-  const dict = E.modo === 'dictando' || E.modo === 'confirmando';
-  ['b-anterior', 'b-leer', 'b-siguiente', 'b-repetir', 'b-ingles', 'b-castellano', 'b-comentar'].forEach((id) => { $(id).disabled = dict; });
+  b.textContent = T(b.textContent);
+  const dict = E.modo === 'dictando' || E.modo === 'confirmando' || E.modo === 'editando';
+  ['b-anterior', 'b-leer', 'b-siguiente', 'b-repetir', 'b-ingles', 'b-castellano', 'b-comentar', 'b-corregir', 'b-corregir-caja'].forEach((id) => { $(id).disabled = dict; });
 }
 $('b-leer').onclick = () => (E.modo === 'leyendo' ? pausar() : seguir());
 $('b-anterior').onclick = () => irA(E.idx - 1);
@@ -666,15 +878,21 @@ $('b-siguiente').onclick = () => irA(E.idx + 1);
 $('b-repetir').onclick = () => { callar(); E.fase = null; E.frase = 0; leer(); };
 $('b-ingles').onclick = () => { callar(); leer({ solo: 'en' }); };
 $('b-castellano').onclick = () => { callar(); leer({ solo: 'es' }); };
-$('b-comentar').onclick = () => empezarDictado();
+$('b-comentar').onclick = (e) => empezarDictado(e.detail === 0 || !micActivo);
 $('b-microfono').onclick = () => activarMicrofono(!micActivo);
 $('b-guardar').onclick = () => guardarComentario();
-$('b-redictar').onclick = () => { E.dictado = ''; $('dictado-teclado').value = ''; E.modo = 'dictando'; pintarDictado(); actualizarBotones(); (conInstrucciones() ? decir('Dictá de nuevo. Para terminar, decí: listo.') : Promise.resolve(estado('Te escucho…'))).then(() => senal.escucho()); };
+$('b-redictar').onclick = () => { E.dictado = ''; $('dictado-teclado').value = ''; $('dictado-teclado').focus(); E.modo = 'dictando'; pintarDictado(); actualizarBotones(); (conInstrucciones() ? decir('Dictá de nuevo. Para terminar, decí: listo.') : Promise.resolve(estado('Te escucho…'))).then(() => senal.escucho()); };
 $('b-cancelar').onclick = () => cancelarDictado();
 
 document.addEventListener('keydown', (e) => {
+  if (E.modo === 'editando') {
+    if (e.key === 'Escape') { e.preventDefault(); cancelarEdicion(); }
+    else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); guardarEdicion(); }
+    return;
+  }
   if (e.target.matches('textarea, input, select') && e.key !== 'Escape') {
-    if (e.target.id === 'dictado-teclado' && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); guardarComentario(); }
+    // en el comentario, Enter guarda (Mayús + Enter hace un renglón nuevo)
+    if (e.target.id === 'dictado-teclado' && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); guardarComentario(); }
     return;
   }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -687,7 +905,7 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.target.matches('button') && (k === ' ' || k === 'enter')) return;   // el botón enfocado ya lo maneja
   const acciones = { ' ': () => $('b-leer').click(), arrowright: () => irA(E.idx + 1), arrowleft: () => irA(E.idx - 1),
-    r: () => $('b-repetir').click(), i: () => $('b-ingles').click(), e: () => $('b-castellano').click(), c: () => empezarDictado(),
+    r: () => $('b-repetir').click(), i: () => $('b-ingles').click(), e: () => $('b-castellano').click(), c: () => empezarDictado(true), t: () => empezarEdicion(),
     '?': () => ayudaEnVoz(), d: () => comando('dónde estoy') };
   if (acciones[k]) { e.preventDefault(); acciones[k](); }
 });
@@ -703,6 +921,7 @@ function pintarAjustes() {
   $('aj-pausa-en').value = E.aj.pausaEn; $('out-pausa-en').textContent = `${E.aj.pausaEn} s`;
   $('aj-pausa-es').value = E.aj.pausaEs; $('out-pausa-es').textContent = `${E.aj.pausaEs} s`;
   $('aj-instrucciones').value = E.aj.instrucciones;
+  $('aj-unidad').value = E.aj.unidad;
 }
 function aplicarAjustes() {
   document.documentElement.style.setProperty('--letra', `${E.aj.letra}px`);
@@ -716,6 +935,7 @@ enlazar('aj-letra', 'letra', Number); enlazar('aj-tema', 'tema'); enlazar('aj-mo
 enlazar('aj-pausa-en', 'pausaEn', Number); enlazar('aj-pausa-es', 'pausaEs', Number);
 enlazar('aj-instrucciones', 'instrucciones', (v) => { E.aj.vecesDictado = 0; return v; });
 matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', () => { if (E.aj.tema === 'auto') aplicarAjustes(); });
+$('aj-unidad').addEventListener('change', (e) => cambiarUnidad(e.target.value));
 $('aj-voz-es').onchange = (e) => { E.aj[usarGoogle() ? 'gVozEs' : 'vozEs'] = e.target.value; guardarAjustes(); };
 $('aj-voz-en').onchange = (e) => { E.aj[usarGoogle() ? 'gVozEn' : 'vozEn'] = e.target.value; guardarAjustes(); };
 $('aj-motor').onchange = (e) => { callar(); if (E.modo === 'leyendo') { E.modo = 'pausa'; actualizarBotones(); } E.aj.motor = e.target.value; guardarAjustes(); llenarVoces(); };
@@ -723,6 +943,8 @@ $('b-probar-voz').onclick = () => { callar(); if (E.modo === 'leyendo') { E.modo
 
 // ------------------------------------------------------------ arranque
 aplicarAjustes();
+ponerIdioma(E.aj.idioma);
+$('b-idioma').onclick = () => ponerIdioma(E.aj.idioma === 'en' ? 'es' : 'en');
 (async () => {
   try { E.usuario = await api('/api/sesion'); iniciar(); }
   catch { mostrarEntrada(); }

@@ -54,8 +54,9 @@ button.probar { font-size: 19px; padding: 10px 16px; border-radius: 10px; border
 .dictado { margin-top: 16px; background: var(--panel); border: 3px solid var(--acento); border-radius: 14px; padding: 14px 18px; }
 .dictado p { font-size: var(--letra); min-height: 1.5em; margin: 0 0 12px; }
 .dictado .provisorio { color: var(--tenue); }
-.escribir { display: block; margin-top: 12px; font-size: 17px; color: var(--tenue); }
-.escribir textarea { display: block; width: 100%; margin-top: 4px; font-size: 20px; padding: 8px; border-radius: 10px; border: 2px solid var(--borde); background: var(--fondo); }
+.escribir { display: block; margin: 4px 0 8px; font-size: 19px; color: var(--tinta); }
+.dictado textarea { display: block; width: 100%; font-size: var(--letra); line-height: 1.45; padding: 10px 12px; border-radius: 10px; border: 3px solid var(--acento); background: var(--fondo); margin-bottom: 10px; }
+.dictado .provisorio { min-height: 0; font-size: 20px; margin: 0 0 10px; }
 .fila { display: flex; flex-wrap: wrap; gap: 10px; }
 
 .controles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin: 18px 0; }
@@ -87,3 +88,10 @@ kbd { border: 1px solid var(--borde); border-radius: 5px; padding: 0 6px; font-s
   dl { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+.idioma-ui { float: right; margin: 0 0 8px 12px; font-size: 18px; padding: 8px 14px; border-radius: 10px; border: 2px solid var(--borde); background: var(--panel); }
+.caja-cab { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.caja-cab h2 { margin: 0; }
+.corregir-caja { font-size: 18px; font-weight: 600; padding: 8px 14px; border-radius: 10px; border: 2px solid var(--acento); background: var(--fondo); }
+.leer-de { display: flex; align-items: center; gap: 10px; font-size: 19px; margin: 0 0 12px; }
+.leer-de select { font-size: 19px; padding: 6px 8px; border-radius: 8px; border: 2px solid var(--borde); background: var(--panel); }
