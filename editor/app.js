@@ -175,11 +175,75 @@ async function abrirCapitulo(ruta, forzar = false) {
     ]);
   } else if (b) almacen.del(claveBorrador(ruta));
   actualizarEstado(); renderizar(); $('vista').contentWindow?.scrollTo(0, 0);
+  volverAlLugar(ruta);
   window.Comentarios?.cargar(ruta);
   window.Original?.abrir(ruta, estado.libro.capitulos.findIndex((c) => c.ruta === ruta) + 1);
 }
 
 $('sel-cap').onchange = (e) => abrirCapitulo(e.target.value);
+
+// Recordar dónde quedó cada uno (cursor y desplazamiento) en cada capítulo, para volver ahí al reabrir.
+const claveLugar = (ruta) => `lugar:${ruta}`;
+let tLugar = 0;
+function anotarLugar() {
+  clearTimeout(tLugar);
+  tLugar = setTimeout(() => {
+    if (!estado.cap || estado.viendoVersion) return;
+    const t = $('src');
+    almacen.set(claveLugar(estado.cap.ruta), { pos: t.selectionStart, top: t.scrollTop });
+  }, 400);
+}
+['scroll', 'click', 'keyup'].forEach((ev) => $('src').addEventListener(ev, anotarLugar));
+function volverAlLugar(ruta) {
+  const l = almacen.get(claveLugar(ruta)); if (!l) return;
+  const t = $('src'); const p = Math.min(l.pos || 0, t.value.length);
+  t.setSelectionRange(p, p);
+  requestAnimationFrame(() => { t.scrollTop = l.top || 0; t.dispatchEvent(new Event('scroll')); });
+}
+
+// ------------------------------------------------------------ Agregar un capítulo
+// Los capítulos se ordenan por el nombre del archivo; para meter uno entre «02-…» y «03-…» se usa
+// «02.5-…» (y entre «02-…» y «02.5-…», «02.25-…»): no hace falta renombrar los demás.
+const prefijoNum = (nombre) => { const m = nombre.match(/^(\d+(?:\.\d+)?)-/); return m ? m[1] : null; };
+function prefijoEntre(ant, sig) {
+  const ancho = Math.max(2, ...estado.libro.capitulos.map((c) => (prefijoNum(c.nombre) || '').split('.')[0].length));
+  const a = ant ? parseFloat(prefijoNum(ant) ?? '0') : 0;
+  const b = sig ? parseFloat(prefijoNum(sig) ?? String(Math.floor(a) + 1)) : Math.floor(a) + 1;
+  const n = !sig ? Math.floor(a) + 1 : (a + b) / 2;
+  const [ent, dec] = String(+n.toFixed(6)).split('.');
+  return ent.padStart(ancho, '0') + (dec ? '.' + dec : '');
+}
+const slug = (t) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'capitulo';
+$('b-nuevo-cap').onclick = () => {
+  if (!estado.libro) return;
+  const sel = $('nc-donde'); sel.innerHTML = '';
+  sel.add(new Option('Al principio del libro', ''));
+  estado.libro.capitulos.forEach((c, i) => sel.add(new Option(`Después de ${nombreCapitulo(c, i).replace(/\s+◆.*$|\s+·\s+\d+ coment\.$/, '')}`, c.ruta)));
+  sel.value = estado.cap?.ruta || '';
+  $('nc-titulo').value = '';
+  $('dlg-nuevo-cap').showModal(); $('nc-titulo').focus();
+};
+$('nc-titulo').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('nc-crear').click(); } });
+$('nc-crear').onclick = async () => {
+  const titulo = $('nc-titulo').value.trim();
+  if (!titulo) { aviso('Escribí el título.'); return; }
+  const caps = estado.libro.capitulos;
+  const i = caps.findIndex((c) => c.ruta === $('nc-donde').value);
+  const ant = i >= 0 ? caps[i].nombre : null, sig = caps[i + 1]?.nombre || null;
+  const nombre = `${prefijoEntre(ant, sig)}-${slug(titulo)}.md`;
+  const ruta = `${estado.libro.base}/capitulos/${nombre}`;
+  if (caps.some((c) => c.ruta === ruta)) { aviso('Ya hay un capítulo con ese nombre en ese lugar.'); return; }
+  $('nc-crear').disabled = true;
+  try {
+    if (hayCambios()) await guardar(null, { auto: true });
+    await api('/api/archivo', { metodo: 'PUT', cuerpo: { ruta, texto: `# ${titulo}\n\n`, mensaje: `Capítulo nuevo: ${titulo}` } });
+    $('dlg-nuevo-cap').close();
+    await abrirLibro(estado.libro.id, ruta);
+    const t = $('src'); t.focus(); t.setSelectionRange(t.value.length, t.value.length);
+    aviso('Capítulo creado. Queda pendiente de aprobación, como cualquier cambio.', 4000);
+  } catch (e) { aviso('No se pudo crear: ' + e.message, 5000); }
+  finally { $('nc-crear').disabled = false; }
+};
 
 function actualizarEstado() {
   const el = $('estado');

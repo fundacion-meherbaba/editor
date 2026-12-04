@@ -28,6 +28,7 @@
     <div class="marca"><h1>Editor de libros</h1></div>
     <label class="campo"><span>Libro</span><select id="sel-libro"></select></label>
     <label class="campo crece"><span>Capítulo</span><select id="sel-cap"></select></label>
+    <button id="b-nuevo-cap" class="icono" title="Agregar un capítulo o una página nueva al libro" aria-label="Agregar capítulo">＋</button>
     <div class="usuario"><span id="nombre-usuario"></span><button id="b-salir" class="link">Salir</button></div>
   </header>
 
@@ -133,6 +134,14 @@
   <p class="ayuda">Escribí el texto de la nota. Va al pie de la misma página en el PDF y se numera sola. Podés usar *cursiva* entre asteriscos.</p>
   <textarea id="nota-texto" rows="6" aria-label="Texto de la nota al pie" class="nota-campo"></textarea>
   <div class="dlg-pie"><button id="nota-quitar" class="peligro" hidden>Quitar la nota</button><span class="crece"></span><button data-cerrar>Cancelar</button><button id="nota-guardar" class="primario">Aceptar</button></div>
+</dialog>
+
+<dialog id="dlg-nuevo-cap" class="dlg">
+  <div class="dlg-cab"><h2>Agregar un capítulo</h2><button class="cerrar" data-cerrar aria-label="Cerrar">✕</button></div>
+  <p class="ayuda">Sirve también para páginas sueltas (prólogo, dedicatoria, glosario…). Queda como cambio pendiente hasta que quien publica lo aprueba.</p>
+  <label class="campo-bloque">Título<input id="nc-titulo" type="text" placeholder="Por ejemplo: Prólogo"></label>
+  <label class="campo-bloque">Ubicación<select id="nc-donde"></select></label>
+  <div class="dlg-pie"><span class="crece"></span><button data-cerrar>Cancelar</button><button id="nc-crear" class="primario">Crear</button></div>
 </dialog>
 
 <dialog id="dlg-fotos" class="dlg ancho">

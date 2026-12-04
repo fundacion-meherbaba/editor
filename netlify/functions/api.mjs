@@ -411,6 +411,15 @@ const rutas = {
     if (!publicador(u.email)) return error(403, 'Solo quien publica puede rechazar cambios.');
     const { ruta, texto, sha, mensaje } = await req.json().catch(() => ({}));
     if (!esCapitulo(ruta) || typeof texto !== 'string') return error(400, 'Datos inválidos.');
+    // Un capítulo nuevo rechazado entero se borra del borrador (no queda un archivo vacío).
+    if (!texto.trim() && !(await archivo(ruta, RAMA()))) {
+      const bor = await archivo(ruta, BORRADOR());
+      if (!bor) return json({ ok: true, borrado: true });
+      const r = await ghJson(`/repos/${REPO()}/contents/${codificar(ruta)}`, { method: 'DELETE', body: JSON.stringify({
+        message: `Rechazado (capítulo nuevo): ${ruta.split('/').pop()}\n\nRechazado por ${u.nombre} <${u.email}> desde el editor.`,
+        sha: bor.sha, branch: BORRADOR(), author: { name: u.nombre, email: u.email } }) });
+      return r.ok ? json({ ok: true, borrado: true }) : error(502, 'GitHub no aceptó el cambio.', { detalle: r.datos?.message });
+    }
     return escribir(ruta, texto, sha, `Rechazado: ${mensaje || ruta.split('/').pop()}`, u, BORRADOR(), 'Rechazado por');
   },
 

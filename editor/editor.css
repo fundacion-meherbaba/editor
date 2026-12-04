@@ -339,3 +339,7 @@ body.compacto .pv .panel-cab button { padding: 3px 7px; font-size: 11.5px; white
   body.compacto .toolbar { left: auto; right: 0; width: min(900px, 92vw); }
   body.compacto #aviso, body.compacto #buscar { grid-column: 1 / -1; }
 }
+
+.campo-bloque { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; font-size: 13px; color: var(--muted); }
+.campo-bloque input, .campo-bloque select { font: inherit; font-size: 14px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); }
+#b-nuevo-cap { font-size: 16px; line-height: 1; align-self: flex-end; }
