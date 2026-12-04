@@ -1151,7 +1151,9 @@ $('b-orto-opc').onclick = () => {
   window.Ortografia?.abrirOpciones($('dlg-orto-opc'), $('orto-opc'), estado.libro?.palabrasDiccionario || 0);
   const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Ver y editar el diccionario'; b.className = 'dic-abrir';
   b.onclick = () => { $('dlg-orto-opc').close(); abrirDiccionario(); };
-  $('orto-opc').querySelector('.opc-fija:last-of-type')?.after(b);
+  // debajo de la línea que dice cuántas palabras tiene el diccionario
+  const fijas = $('orto-opc').querySelectorAll('.opc-fija');
+  if (fijas.length) fijas[fijas.length - 1].after(b); else $('orto-opc').prepend(b);
 };
 
 // ------------------------------------------------------------ Diccionario de la colección (ver y quitar palabras)
