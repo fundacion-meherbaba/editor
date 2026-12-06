@@ -95,7 +95,7 @@
   let dlg, cuerpo;
 
   function iniciar(o) {
-    O = o; dlg = o.dialogo; cuerpo = o.cuerpo;
+    O = o; dlg = o.dialogo; cuerpo = o.cuerpo; iniciarPanel();
   }
 
   async function abrir() {
@@ -131,7 +131,7 @@
         <span class="cuando">${esc(fecha(p.fecha))}</span>
         <span class="que">${p.autores.map((a) => `<span class="chip autor">${esc(a)}</span>`).join(' ')} <span class="cuando">${p.guardados} guardado${p.guardados === 1 ? '' : 's'}</span></span>`;
       const der = document.createElement('div'); der.className = 'der';
-      const b = document.createElement('button'); b.textContent = pub ? 'Revisar' : 'Ver cambios'; b.onclick = () => capitulo(p.ruta, p.titulo);
+      const b = document.createElement('button'); b.textContent = pub ? 'Revisar junto al texto' : 'Ver cambios'; b.onclick = () => { dlg.close(); revisarEnTexto(p.ruta, p.titulo); };
       der.appendChild(b); li.appendChild(der); ol.appendChild(li);
     }
     cuerpo.appendChild(ol);
@@ -214,6 +214,184 @@
     }
   }
 
+
+  // ---------------------------------------------------------- revisión junto al texto
+  // La revisión se hace en el mismo panel del texto: arriba, la lista de cambios con lo tachado y lo
+  // nuevo; abajo, el texto editable; a la derecha, el original en inglés o la página. Tocar un cambio
+  // lleva el texto hasta ese lugar. Se puede retocar el texto antes de aprobar: lo que se aprueba es
+  // cómo está el texto en ese momento. «Rechazar» vuelve ese lugar a lo publicado (se puede deshacer).
+  // El mismo panel sirve para comparar dos versiones del historial.
+  const P = { modo: null, r: null, ruta: null, titulo: '', viejo: '', nuevo: null, etiquetas: null, ultimo: null, t: 0 };
+
+  // posiciones en el texto de cada bloque, en el mismo orden que bloques()
+  function posiciones(t) {
+    const out = []; const re = /\n[ \t]*\n+/g; let desde = 0, m;
+    const agregar = (s, e) => {
+      let a = s, z = e;
+      while (a < z && t[a] === '\n') a++;
+      while (z > a && /\s/.test(t[z - 1])) z--;
+      if (t.slice(a, z).trim()) out.push({ ini: a, fin: z });
+    };
+    while ((m = re.exec(t))) { agregar(desde, m.index); desde = m.index + m[0].length; }
+    agregar(desde, t.length);
+    return out;
+  }
+  const $p = (id) => document.getElementById(id);
+  const textoNuevo = () => (P.nuevo == null ? O.texto() : P.nuevo);
+
+  function cerrarPanel() { P.modo = null; clearInterval(P.t); $p('rev-panel').hidden = true; }
+
+  async function revisarEnTexto(ruta, titulo) {
+    if (O.capActual() !== ruta) await O.abrirCapitulo(ruta);
+    if (O.capActual() !== ruta) return;
+    Object.assign(P, { modo: 'revisar', ruta, titulo: titulo || O.tituloCap(), r: null, viejo: '', nuevo: null, etiquetas: ['lo publicado', 'el texto'] });
+    mostrarPanel('<p class="ayuda">Cargando cambios…</p>');
+    try { P.r = await O.api(`/api/revision?ruta=${encodeURIComponent(ruta)}`); }
+    catch (e) { $p('rev-lista').innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
+    P.viejo = P.r.publicado.texto;
+    dibujar(true);
+  }
+
+  // viejo/nuevo: { texto, etiqueta }; nuevo null = el texto que está en el editor (editable)
+  function comparar(viejo, nuevo) {
+    Object.assign(P, { modo: 'comparar', ruta: O.capActual(), titulo: O.tituloCap(), r: null, viejo: viejo.texto,
+      nuevo: nuevo ? nuevo.texto : null, etiquetas: [viejo.etiqueta, nuevo ? nuevo.etiqueta : 'el texto actual'] });
+    mostrarPanel(''); dibujar(true);
+  }
+
+  function mostrarPanel(html) {
+    const p = $p('rev-panel'); p.hidden = false;
+    $p('rev-lista').innerHTML = html;
+    clearInterval(P.t);
+    // se recalcula cuando cambia el texto (lo que escribe uno o lo que llega de otros)
+    P.t = setInterval(() => { if (P.modo && P.nuevo == null && O.texto() !== P.ultimo) dibujar(false); if (P.modo && O.capActual() !== P.ruta) cerrarPanel(); }, 700);
+  }
+
+  function dibujar(primeraVez) {
+    const pub = O.usuario().publicador;
+    const B_txt = textoNuevo(); P.ultimo = B_txt;
+    const { A, B, cambios: cs } = cambios(P.viejo, B_txt);
+    const pos = P.nuevo == null ? posiciones(B_txt) : null;
+    const rev = P.modo === 'revisar';
+    $p('rev-titulo').textContent = rev ? `Cambios por aprobar · ${P.titulo}` : `Comparación · ${P.titulo}`;
+    $p('rev-sub').innerHTML = rev
+      ? `${cs.length ? `${cs.length} cambio${cs.length > 1 ? 's' : ''} sin aprobar` : 'No quedan cambios por aprobar'} · <del>tachado</del> = lo publicado que se quita · <ins>subrayado</ins> = lo nuevo`
+      : `${cs.length} diferencia${cs.length === 1 ? '' : 's'} · <del>tachado</del> = solo en ${esc(P.etiquetas[0])} · <ins>subrayado</ins> = solo en ${esc(P.etiquetas[1])}`;
+    const acc = $p('rev-acciones'); acc.innerHTML = '';
+    if (rev && pub && cs.length) {
+      const ap = document.createElement('button'); ap.className = 'primario'; ap.textContent = 'Aprobar todos';
+      ap.onclick = () => aprobar(null, ap);
+      const re = document.createElement('button'); re.className = 'peligro'; re.textContent = 'Rechazar todos';
+      re.onclick = () => rechazarTodos();
+      acc.append(ap, re);
+    }
+    // conservar el desplazamiento de la lista al recalcular
+    const lista = $p('rev-lista'); const top = lista.scrollTop;
+    lista.innerHTML = '';
+    if (!cs.length) {
+      lista.innerHTML = `<p class="orto-ok">${rev ? 'Todo lo de este capítulo ya está aprobado.' : 'Las dos versiones son iguales.'}</p>`;
+      if (rev) O.alAprobar && O.alAprobar();
+      return;
+    }
+    cs.forEach((c, k) => {
+      const card = document.createElement('article'); card.className = 'rev-cambio';
+      const tipo = !c.quitados.length ? 'Agregado' : !c.agregados.length ? 'Quitado' : 'Modificado';
+      const quienes = rev && P.r ? autoria(c, P.r.versiones) : [];
+      card.innerHTML = `<header><span class="chip">${tipo}</span>${quienes.map((v) => `<span class="chip autor">${esc(v.autor)}</span><span class="cuando">${esc(fecha(v.fecha))}</span>`).join(' ')}</header>`;
+      const dif = document.createElement('div'); dif.className = 'rev-dif';
+      if (c.quitados.length && c.agregados.length) dif.innerHTML = difPalabras(c.quitados.join('\n\n'), c.agregados.join('\n\n'));
+      else if (c.quitados.length) dif.innerHTML = `<del>${esc(c.quitados.join('\n\n'))}</del>`;
+      else dif.innerHTML = `<ins>${esc(c.agregados.join('\n\n'))}</ins>`;
+      card.appendChild(dif);
+      if (pos) {
+        const lugar = () => {
+          if (c.b1 > c.b0) return [pos[c.b0].ini, pos[c.b1 - 1].fin];
+          const p = pos[c.b0] ? pos[c.b0].ini : (pos.length ? pos[pos.length - 1].fin : 0); return [p, p];
+        };
+        card.classList.add('tocable'); card.title = 'Ir a este lugar del texto';
+        card.onclick = (e) => {
+          if (e.target.closest('button')) return;
+          lista.querySelectorAll('.rev-cambio.activo').forEach((x) => x.classList.remove('activo'));
+          card.classList.add('activo');
+          const [a, z] = lugar(); O.mostrarEnTexto(a, z, true);
+        };
+        const pie = document.createElement('footer');
+        if (rev && pub) {
+          const ap = document.createElement('button'); ap.className = 'primario'; ap.textContent = 'Aprobar';
+          ap.title = 'Pasa a lo publicado tal como está ahora en el texto (con lo que hayas retocado)';
+          ap.onclick = () => aprobar({ c, A }, ap);
+          pie.appendChild(ap);
+        }
+        if (rev ? pub : true) {
+          const re = document.createElement('button'); re.textContent = rev ? 'Rechazar' : 'Volver a lo anterior';
+          re.title = rev ? 'Vuelve este lugar del texto a como está publicado (se puede deshacer)' : 'Pone en el texto lo que había en la versión anterior (se puede deshacer)';
+          re.onclick = () => volverAtras(c, pos);
+          pie.appendChild(re);
+        }
+        const ir = document.createElement('button'); ir.className = 'link'; ir.textContent = 'Ir al texto'; ir.onclick = () => card.click();
+        pie.prepend(ir);
+        card.appendChild(pie);
+      }
+      lista.appendChild(card);
+    });
+    if (!primeraVez) lista.scrollTop = top;
+  }
+
+  // Vuelve un cambio a lo anterior, editando el texto (queda en Deshacer y se guarda solo).
+  function volverAtras(c, pos) {
+    const t = O.texto(); const viejo = c.quitados.join('\n\n');
+    let a, z, txt;
+    if (c.b1 > c.b0) {
+      a = pos[c.b0].ini; z = pos[c.b1 - 1].fin; txt = viejo;
+      if (!viejo) { if (pos[c.b1]) z = pos[c.b1].ini; else if (c.b0 > 0) a = pos[c.b0 - 1].fin; }
+    } else if (pos[c.b0]) { a = z = pos[c.b0].ini; txt = viejo + '\n\n'; }
+    else { a = z = pos.length ? pos[pos.length - 1].fin : t.length; txt = (pos.length ? '\n\n' : '') + viejo; }
+    O.reemplazar(a, z, txt);
+    O.ponerNota(P.modo === 'revisar' ? 'rechazo un cambio' : 'vuelvo a una versión anterior en una parte');
+    dibujar(false);
+  }
+
+  async function rechazarTodos() {
+    if (!confirm('¿Rechazar todos los cambios de este capítulo? El texto vuelve a como está publicado (podés deshacerlo, y todo queda en el historial).')) return;
+    if (!P.r.publicado.sha) {          // capítulo nuevo: se borra
+      try { await O.api('/api/rechazar', { metodo: 'POST', cuerpo: { ruta: P.ruta, texto: '', sha: P.r.borrador.sha, mensaje: `${P.titulo} (capítulo nuevo)` } }); }
+      catch (e) { O.aviso(e.message, 5000); return; }
+      cerrarPanel(); O.aviso('Capítulo nuevo rechazado: se quitó del borrador.'); O.recargarLibro(); return;
+    }
+    O.reemplazar(0, O.texto().length, P.r.publicado.texto);
+    O.ponerNota('rechazo todos los cambios');
+    dibujar(false);
+  }
+
+  // Aprueba un cambio (o todos, si no se indica cuál) tal como está ahora en el texto.
+  async function aprobar(cual, boton) {
+    if (boton) { boton.disabled = true; boton.textContent = 'Aprobando…'; }
+    try {
+      await O.guardarYa();                       // que lo retocado quede también en el borrador
+      for (let intento = 0; intento < 2; intento++) {
+        const nuevo = cual
+          ? unir([...cual.A.slice(0, cual.c.a0), ...cual.c.agregados, ...cual.A.slice(cual.c.a1)])
+          : O.texto();
+        try {
+          const res = await O.api('/api/aprobar', { metodo: 'POST', cuerpo: { ruta: P.ruta, texto: nuevo, sha: P.r.publicado.sha, mensaje: `${P.titulo} (${cual ? 'un cambio' : 'todos los cambios'})` } });
+          P.r.publicado = { texto: nuevo, sha: res.sha }; P.viejo = nuevo;
+          O.aviso(cual ? 'Aprobado: ya está en lo publicado' : 'Todo aprobado: ya está en lo publicado');
+          break;
+        } catch (e) {
+          if (e.status !== 409 || intento) throw e;
+          const r = await O.api(`/api/revision?ruta=${encodeURIComponent(P.ruta)}`);   // otro aprobó algo: se recalcula
+          P.r.publicado = r.publicado; P.viejo = r.publicado.texto;
+          if (cual) { O.aviso('Alguien aprobó cambios recién: se actualizó la lista. Probá de nuevo.', 5000); break; }
+        }
+      }
+    } catch (e) { O.aviso(e.message, 5000); }
+    dibujar(false);
+  }
+
+  function iniciarPanel() {
+    $p('rev-cerrar').onclick = cerrarPanel;
+  }
+
   async function accion(tipo, ruta, titulo, r, texto, que) {
     const sha = tipo === 'aprobar' ? r.publicado.sha : r.borrador.sha;
     try {
@@ -226,5 +404,5 @@
     capitulo(ruta, titulo);
   }
 
-  window.Revision = { iniciar, abrir, cambios, bloques, unir, autoria, difPalabras };
+  window.Revision = { iniciar, abrir, cambios, bloques, unir, autoria, difPalabras, revisarEnTexto, comparar, cerrarPanel, posiciones };
 })();

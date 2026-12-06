@@ -250,6 +250,7 @@ function actualizarEstado() {
   if (estado.viendoVersion) { el.textContent = 'Viendo una versión anterior'; el.className = 'estado cambios'; return; }
   if (SYNC.guardando) { el.textContent = 'Guardando…'; el.className = 'estado cambios'; return; }
   const info = estado.libro?.capitulos.find((c) => c.ruta === estado.cap?.ruta);
+  const bRev = $('b-revisar-aqui'); if (bRev) bRev.hidden = !info?.pendiente || !$('rev-panel').hidden;
   if (hayCambios()) { el.textContent = SYNC.fallo ? 'Sin guardar · reintentando…' : 'Se guarda solo en un momento'; el.className = 'estado cambios'; }
   else if (info?.pendiente) { el.textContent = 'Guardado · falta aprobar'; el.className = 'estado pendiente'; el.title = 'Los cambios están guardados en el borrador; pasan a la versión publicada cuando quien publica los aprueba.'; }
   else { el.textContent = 'Guardado · publicado'; el.className = 'estado ok'; el.title = 'Este capítulo coincide con la versión publicada.'; }
@@ -435,18 +436,24 @@ function mostrarAviso(texto, botones = []) {
 function ocultarAviso() { $('aviso').hidden = true; }
 
 // ------------------------------------------------------------ Historial
+let historialVersiones = [];
 $('b-historial').onclick = async () => {
   if (!estado.cap) return;
   const ol = $('lista-historial'); ol.innerHTML = '<li class="cuando">Cargando…</li>';
   $('dlg-historial').showModal();
+  pintarPieHistorial();
   try {
     const h = await api(`/api/historial?ruta=${encodeURIComponent(estado.cap.ruta)}`);
+    historialVersiones = h;
     ol.innerHTML = '';
-    h.forEach((c, i) => {
+    let actualMarcada = false;
+    h.forEach((c) => {
       const li = document.createElement('li');
       const fecha = new Date(c.fecha).toLocaleString('es-AR', { dateStyle: 'medium', timeStyle: 'short' });
-      li.innerHTML = `<span class="quien">${esc(c.autor)}</span><span class="cuando">${esc(fecha)}</span>${i === 0 ? '<span class="chip ok">actual</span>' : ''}<span class="que">${esc(c.mensaje)}</span>`;
-      if (i > 0) {
+      c.fechaTxt = fecha;
+      const esActual = !actualMarcada && c.rama === 'borrador'; if (esActual) actualMarcada = true;
+      li.innerHTML = `<label class="elegir" title="Elegir para comparar"><input type="checkbox" data-sha="${esc(c.sha)}"> comparar</label><span class="quien">${esc(c.autor)}</span><span class="cuando">${esc(fecha)}</span>${esActual ? '<span class="chip ok">actual</span>' : ''}${c.rama === 'publicada' ? '<span class="chip va">aprobación · publicada</span>' : ''}<span class="que">${esc(c.mensaje)}</span>`;
+      if (!esActual) {
         const der = document.createElement('div'); der.className = 'der';
         const ver = document.createElement('button'); ver.textContent = 'Ver esta versión';
         ver.onclick = () => verVersion(c, fecha);
@@ -456,6 +463,26 @@ $('b-historial').onclick = async () => {
     });
     if (!h.length) ol.innerHTML = '<li class="cuando">Sin historial.</li>';
   } catch (e) { ol.innerHTML = `<li class="error">${esc(e.message)}</li>`; }
+};
+const elegidasHistorial = () => [...$('lista-historial').querySelectorAll('input[data-sha]:checked')].map((x) => historialVersiones.find((v) => v.sha === x.dataset.sha)).filter(Boolean);
+function pintarPieHistorial() {
+  const n = elegidasHistorial().length, b = $('b-hist-comparar');
+  b.disabled = n === 0 || n > 2;
+  b.textContent = n === 2 ? 'Comparar estas dos versiones' : 'Comparar con el texto actual';
+  $('hist-ayuda').textContent = n === 0 ? 'Elegí una versión para compararla con el texto actual, o dos para compararlas entre sí.' : n > 2 ? 'Elegí como mucho dos.' : '';
+}
+$('lista-historial').addEventListener('change', pintarPieHistorial);
+$('b-hist-comparar').onclick = async () => {
+  const el = elegidasHistorial().sort((x, y) => (x.fecha < y.fecha ? -1 : 1));
+  if (!el.length || el.length > 2) return;
+  const b = $('b-hist-comparar'); b.disabled = true; b.textContent = 'Cargando…';
+  try {
+    const textos = await Promise.all(el.map((v) => api(`/api/archivo?ruta=${encodeURIComponent(estado.cap.ruta)}&ref=${v.sha}`)));
+    const etiqueta = (v) => `la versión de ${v.autor} (${v.fechaTxt})`;
+    $('dlg-historial').close();
+    window.Revision.comparar({ texto: textos[0].texto, etiqueta: etiqueta(el[0]) }, el[1] ? { texto: textos[1].texto, etiqueta: etiqueta(el[1]) } : null);
+  } catch (e) { aviso(e.message, 5000); }
+  pintarPieHistorial();
 };
 
 async function verVersion(c, fecha) {
@@ -1209,6 +1236,22 @@ window.Revision?.iniciar({
   dialogo: $('dlg-revision'), cuerpo: $('revision-cuerpo'), api, aviso,
   usuario: () => estado.usuario || {}, libro: () => estado.libro,
   alActualizarPendientes: (lista) => actualizarPendientes(lista),
+  // para revisar junto al texto
+  texto: () => $('src').value,
+  capActual: () => estado.cap?.ruta,
+  tituloCap: () => estado.cap?.titulo || '',
+  abrirCapitulo: (ruta) => abrirCapitulo(ruta),
+  reemplazar: (a, b, t) => { window.Deshacer?.punto(); reemplazar(a, b, t); },
+  mostrarEnTexto: (a, b, f) => mostrarEnTexto(a, b, f),
+  ponerNota: (t) => { if (!$('nota').value.trim()) $('nota').value = t; },
+  recargarLibro: () => abrirLibro(estado.libro.id),
+  guardarYa: async () => {
+    for (let k = 0; k < 100 && SYNC.guardando; k++) await new Promise((ok) => setTimeout(ok, 100));
+    if (hayCambios()) await guardar(null, { auto: true });
+    for (let k = 0; k < 100 && SYNC.guardando; k++) await new Promise((ok) => setTimeout(ok, 100));
+    if (hayCambios()) throw new Error('No se pudo guardar el texto antes de aprobar. Probá de nuevo.');
+  },
+  alAprobar: async () => { try { actualizarPendientes(await api(`/api/pendientes?libro=${encodeURIComponent(estado.libro.id)}`)); } catch { /* sin conexión */ } },
   alCambiarCapitulo: (ruta) => {
     if (estado.cap?.ruta !== ruta) return;
     if (hayCambios()) aviso('Se rechazaron cambios de este capítulo: guardá o descartá lo tuyo y volvé a abrirlo.', 6000);
@@ -1216,3 +1259,4 @@ window.Revision?.iniciar({
   },
 });
 $('b-cambios').onclick = () => window.Revision?.abrir();
+$('b-revisar-aqui').onclick = () => window.Revision?.revisarEnTexto(estado.cap.ruta, estado.cap.titulo);

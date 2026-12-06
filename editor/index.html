@@ -68,6 +68,7 @@
           <button id="b-ircambio" hidden title="Ir al último cambio de otra persona"></button>
           <button id="b-nota" title="Agregar una nota al pie en el cursor, o editar la nota si el cursor está sobre su número (Ctrl/⌘ + Alt + N)">Nota al pie</button>
           <button id="b-comentar" title="Comentar el texto seleccionado (Ctrl/⌘ + Alt + M)">Comentar</button>
+          <button id="b-revisar-aqui" hidden title="Ver y aprobar los cambios de este capítulo junto al texto">Revisar cambios</button>
           <button id="b-comentarios" aria-pressed="false" title="Ver los comentarios del capítulo">Comentarios<span class="n"></span></button>
         </div>
         <div class="guardar">
@@ -86,6 +87,14 @@
         <div class="buscar-fila"><label class="ayuda"><input type="checkbox" id="buscar-exacto"> Distinguir mayúsculas y tildes</label><span id="buscar-cuenta" class="ayuda" role="status"></span></div>
         <div id="buscar-lista" class="buscar-lista"></div>
       </div>
+      <section id="rev-panel" class="rev-panel" hidden aria-label="Cambios para revisar">
+        <div class="rev-panel-cab">
+          <div><b id="rev-titulo">Cambios</b><div id="rev-sub" class="ayuda"></div></div>
+          <div id="rev-acciones" class="rev-acciones"></div>
+          <button id="rev-cerrar" class="cerrar" aria-label="Cerrar la revisión" title="Cerrar la revisión">✕</button>
+        </div>
+        <div id="rev-lista" class="rev-lista"></div>
+      </section>
       <textarea id="src" spellcheck="false" lang="es" autocorrect="off" autocapitalize="sentences" aria-label="Texto del capítulo"></textarea>
       <aside id="panel-com" class="com-panel" hidden aria-label="Comentarios">
         <div class="com-panel-cab">
@@ -117,8 +126,9 @@
 <!-- Paneles -->
 <dialog id="dlg-historial" class="dlg">
   <div class="dlg-cab"><h2>Historial del capítulo</h2><button class="cerrar" data-cerrar aria-label="Cerrar">✕</button></div>
-  <p class="ayuda">Cada vez que alguien guarda, queda una versión. Podés ver cualquiera y, si hace falta, volver a usarla.</p>
+  <p class="ayuda">Cada vez que alguien guarda o aprueba, queda una versión. Podés ver cualquiera, volver a usarla o compararla con otra.</p>
   <ol id="lista-historial" class="lista"></ol>
+  <div class="hist-pie"><span id="hist-ayuda" class="ayuda"></span><button id="b-hist-comparar" class="primario" disabled>Comparar con el texto actual</button></div>
 </dialog>
 
 <dialog id="dlg-diccionario" class="dlg">

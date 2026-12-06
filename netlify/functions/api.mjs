@@ -608,12 +608,20 @@ const rutas = {
   'GET /api/historial': async (req) => {
     const ruta = new URL(req.url).searchParams.get('ruta');
     if (!rutaValida(ruta)) return error(400, 'Ruta inválida.');
-    const rama = esCapitulo(ruta) ? BORRADOR() : RAMA();
-    const r = await ghJson(`/repos/${REPO()}/commits?path=${encodeURIComponent(ruta)}&sha=${rama}&per_page=30`);
-    if (!r.ok) return error(502, 'No pude leer el historial.');
-    return json(r.datos.map((c) => ({
-      sha: c.sha, autor: c.commit.author.name, fecha: c.commit.author.date, mensaje: c.commit.message.split('\n')[0],
-    })));
+    // Para un capítulo se juntan los guardados del borrador y las aprobaciones (lo publicado).
+    const ramas = esCapitulo(ruta) ? [[BORRADOR(), 'borrador'], [RAMA(), 'publicada']] : [[RAMA(), 'publicada']];
+    const rs = await Promise.all(ramas.map(([rama]) => ghJson(`/repos/${REPO()}/commits?path=${encodeURIComponent(ruta)}&sha=${rama}&per_page=40`)));
+    if (!rs[0].ok) return error(502, 'No pude leer el historial.');
+    const vistos = new Map();
+    rs.forEach((r, k) => (r.ok ? r.datos : []).forEach((c) => {
+      const x = vistos.get(c.sha);
+      if (x) { if (ramas[k][1] === 'borrador') x.rama = 'borrador'; return; }
+      vistos.set(c.sha, { sha: c.sha, autor: c.commit.author.name, fecha: c.commit.author.date, mensaje: c.commit.message.split('\n')[0], rama: ramas[k][1] });
+    }));
+    // en lo publicado solo interesan las aprobaciones (lo demás ya está en el borrador)
+    const lista = [...vistos.values()].filter((c) => c.rama === 'borrador' || /^Aprobado:/.test(c.mensaje));
+    lista.sort((a, b) => (a.fecha < b.fecha ? 1 : -1));
+    return json(lista.slice(0, 60));
   },
 
   'GET /api/raw': async (req) => {

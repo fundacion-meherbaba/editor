@@ -64,6 +64,8 @@
   }
 
   // Al abrir otro capítulo (o una versión) se empieza de cero.
+  // Deja un punto de vuelta antes de un cambio hecho por un botón (rechazar, volver a una versión…).
+  function punto() { const v = ta.value; if (pila[pila.length - 1] !== v) { pila.push(v); if (pila.length > MAX) pila.shift(); } rehacer = []; tSnap = 0; botones(); }
   function reiniciar() { pila = []; rehacer = []; ultimo = ta.value; antesPend = null; tSnap = Date.now(); botones(); }
 
   // Llegaron cambios de otra persona: se ponen en el texto sin que cuenten como cambio propio, y las
@@ -80,5 +82,5 @@
     botones();
   }
 
-  window.Deshacer = { iniciar, reiniciar, remoto };
+  window.Deshacer = { punto, iniciar, reiniciar, remoto };
 })();

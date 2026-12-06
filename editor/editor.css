@@ -343,3 +343,23 @@ body.compacto .pv .panel-cab button { padding: 3px 7px; font-size: 11.5px; white
 .campo-bloque { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; font-size: 13px; color: var(--muted); }
 .campo-bloque input, .campo-bloque select { font: inherit; font-size: 14px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); }
 #b-nuevo-cap { font-size: 16px; line-height: 1; align-self: flex-end; }
+
+/* ---- Revisión junto al texto */
+.rev-panel { border-bottom: 2px solid var(--line); background: var(--bg); display: flex; flex-direction: column; height: 42vh; min-height: 120px; max-height: 80vh; resize: vertical; overflow: hidden; }
+.rev-panel[hidden] { display: none; }
+.rev-panel-cab { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border-bottom: 1px solid var(--line); background: var(--panel, #fff); }
+.rev-panel-cab > div:first-child { flex: 1; min-width: 0; }
+.rev-panel-cab #rev-sub { font-size: 12px; margin-top: 2px; }
+.rev-acciones { display: flex; gap: 6px; flex-wrap: wrap; }
+.rev-lista { overflow: auto; padding: 0 10px 10px; flex: 1; }
+.rev-lista .rev-cambio { margin: 8px 0; background: var(--panel, #fff); }
+.rev-lista .rev-dif { max-height: 22vh; font-size: 13.5px; }
+.rev-lista .rev-cambio footer { justify-content: flex-start; padding: 6px 10px; }
+.rev-lista .rev-cambio footer .link { margin-right: auto; }
+.rev-cambio.tocable { cursor: pointer; }
+.rev-cambio.activo { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+#rev-sub del { background: var(--bad-soft); color: var(--bad); }
+#rev-sub ins { background: var(--ok-soft); color: var(--ok); }
+.hist-pie { position: sticky; bottom: 0; background: var(--panel, #fff); display: flex; gap: 8px; align-items: center; padding: 10px 0 0; border-top: 1px solid var(--line); margin-top: 8px; }
+.hist-pie .ayuda { flex: 1; }
+.lista li .elegir { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
