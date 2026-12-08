@@ -45,7 +45,9 @@
   }
 
   // Unidades de lectura: { es: [bloques], en: 'texto', k: índice del par, titulo?: true, leerEs? }
-  function armarUnidades(texto, pares, tituloEn, numero) {
+  // sinOriginal: textos (planos) de párrafos que se marcaron como «agregados en la traducción».
+  function armarUnidades(texto, pares, tituloEn, numero, sinOriginal = []) {
+    const sinOrig = new Set(sinOriginal);
     const bs = bloques(texto);
     const unidades = [];
     const tit = bs.find((b) => b.tipo === 'titulo');
@@ -70,6 +72,23 @@
       if (P[i][j] === 1) { if (sim[i - 1][j - 1] >= 0.35) par[i - 1] = piezas[j - 1].k; i--; j--; }
       else if (P[i][j] === 2) i--; else j--;
     }
+    // Huecos: párrafos sin pareja entre dos que sí tienen. Si en ese tramo queda un solo párrafo
+    // del inglés sin usar, va con ese; si quedan tantos como párrafos, uno con uno. Así, un párrafo
+    // retraducido o que estaba faltando vuelve a quedar con su original aunque ya no se parezca.
+    const usados0 = new Set(par.filter((k) => k >= 0));
+    for (let i = 0; i < n;) {
+      if (par[i] >= 0) { i++; continue; }
+      let j = i; while (j < n && par[j] < 0) j++;
+      const kAnt = i > 0 ? par[i - 1] : -1, kSig = j < n ? par[j] : pares.length;
+      const libres = []; for (let q = kAnt + 1; q < kSig; q++) if (!usados0.has(q) && pares[q]?.en) libres.push(q);
+      const run = []; for (let x = i; x < j; x++) if (!sinOrig.has(cuerpo[x].t)) run.push(x);
+      // solo si el largo es razonable (una traducción no tiene el triple ni la tercera parte del original)
+      const largoOk = (es, en) => { const r = es.length / Math.max(1, en.length); return r > 0.45 && r < 2.6; };
+      if (libres.length === 1 && run.length) {
+        if (largoOk(run.map((x) => cuerpo[x].t).join(' '), pares[libres[0]].en)) run.forEach((x) => { par[x] = libres[0]; });
+      } else if (libres.length && libres.length === run.length) run.forEach((x, z) => { if (largoOk(cuerpo[x].t, pares[libres[z]].en)) par[x] = libres[z]; });
+      i = j;
+    }
     // párrafos seguidos con el mismo par van juntos; los pares sin castellano, solos
     const usados = new Set(par.filter((k) => k >= 0));
     let ultimoPar = -1;
@@ -81,7 +100,7 @@
         if (prev && prev.k === k && prev.es.length) prev.es.push(cuerpo[i]);
         else unidades.push({ es: [cuerpo[i]], en: pares[k].en || '', k });
         ultimoPar = Math.max(ultimoPar, k);
-      } else unidades.push({ es: [cuerpo[i]], en: '' });
+      } else unidades.push({ es: [cuerpo[i]], en: '', sinOriginal: sinOrig.has(cuerpo[i].t) });
     }
     for (let q = ultimoPar + 1; q < pares.length; q++) if (!usados.has(q) && pares[q]?.en) unidades.push({ es: [], en: pares[q].en, k: q });
     return unidades;

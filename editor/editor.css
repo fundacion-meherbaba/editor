@@ -363,3 +363,21 @@ body.compacto .pv .panel-cab button { padding: 3px 7px; font-size: 11.5px; white
 .hist-pie { position: sticky; bottom: 0; background: var(--panel, #fff); display: flex; gap: 8px; align-items: center; padding: 10px 0 0; border-top: 1px solid var(--line); margin-top: 8px; }
 .hist-pie .ayuda { flex: 1; }
 .lista li .elegir { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+
+/* ---- Emparejar con el original a mano */
+.or-resumen { margin: 0 0 10px; padding: 8px 12px; border-radius: 8px; background: var(--warn-soft); color: var(--warn); font-size: 13px; }
+.or-par.falta { border-left-color: var(--warn); background: color-mix(in srgb, var(--warn-soft) 55%, transparent); opacity: 1; }
+.or-acc { margin-top: 6px; display: flex; gap: 6px; flex-wrap: wrap; }
+.or-acc button { font-size: 12px; padding: 3px 9px; }
+.or-acc.chico { display: none; }
+.or-par.activo .or-acc.chico, .or-par:hover .or-acc.chico { display: flex; }
+.or-acc.chico .link, .or-falta .link { font-size: 11.5px; padding: 0; }
+.or-cita { font-style: italic; color: var(--muted); margin: 0 0 8px; }
+.or-opciones { max-height: 55vh; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+.or-opc { display: flex; gap: 8px; align-items: flex-start; padding: 8px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.or-opc.actual { border-color: var(--accent); }
+.or-opc > span { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
+.or-opc .or-en { font-size: 14px; }
+.or-opc small { color: var(--muted); }
+.or-opc textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; padding: 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); }
+.or-bloque { display: flex; gap: 6px; align-items: flex-start; font-size: 13px; color: var(--muted); font-style: italic; margin: 0 0 6px; }

@@ -1146,7 +1146,7 @@ function vista(v) {
 $('tab-texto').onclick = () => vista('texto');
 
 // ------------------------------------------------------------ Panel derecho: página u original
-window.Original?.iniciar({ textarea: $('src'), contenedor: $('original'), api });
+window.Original?.iniciar({ textarea: $('src'), contenedor: $('original'), api, aviso, reemplazar: (x, y, t) => { window.Deshacer?.punto(); reemplazar(x, y, t); } });
 function modoPanel(m) {
   const original = m === 'original';
   $('pv-pagina').setAttribute('aria-pressed', !original);

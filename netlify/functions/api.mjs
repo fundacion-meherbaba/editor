@@ -541,9 +541,31 @@ const rutas = {
     const ruta = new URL(req.url).searchParams.get('ruta');
     if (!esCapitulo(ruta)) return error(400, 'Capítulo inválido.');
     const a = await archivo(ruta.replace(/\/capitulos\/([^/]+)\.md$/, '/original/$1.json'));
-    if (!a) return json({ titulo: '', pares: [] });
-    try { const d = JSON.parse(a.texto); return json({ titulo: d.titulo || '', pares: Array.isArray(d.pares) ? d.pares : [] }); }
-    catch { return json({ titulo: '', pares: [] }); }
+    if (!a) return json({ titulo: '', pares: [], sinOriginal: [], sha: null });
+    try { const d = JSON.parse(a.texto); return json({ titulo: d.titulo || '', pares: Array.isArray(d.pares) ? d.pares : [], sinOriginal: Array.isArray(d.sinOriginal) ? d.sinOriginal : [], sha: a.sha }); }
+    catch { return json({ titulo: '', pares: [], sinOriginal: [], sha: a.sha }); }
+  },
+
+  // Guarda el emparejamiento corregido a mano (qué párrafo en castellano va con cuál del inglés).
+  // Va directo a lo publicado, como los comentarios: no es texto del libro.
+  'POST /api/original': async (req, u) => {
+    const { ruta, sha, titulo, pares, sinOriginal, resumen } = await req.json().catch(() => ({}));
+    if (!esCapitulo(ruta) || !Array.isArray(pares) || pares.some((p) => typeof p?.en !== 'string' || typeof p?.es !== 'string')) return error(400, 'Datos inválidos.');
+    const ro = ruta.replace(/\/capitulos\/([^/]+)\.md$/, '/original/$1.json');
+    const a = await archivo(ro);
+    if ((a?.sha || null) !== (sha || null)) return error(409, 'Otra persona cambió el emparejamiento recién.');
+    let previo = {}; try { previo = a ? JSON.parse(a.texto) : {}; } catch { /* se rehace */ }
+    const datos = { ...previo, titulo: String(titulo ?? previo.titulo ?? ''), pares: pares.map((p) => ({ es: p.es, en: p.en })),
+      sinOriginal: (Array.isArray(sinOriginal) ? sinOriginal : []).map(String).slice(0, 500) };
+    if (!datos.sinOriginal.length) delete datos.sinOriginal;
+    const r = await ghJson(`/repos/${REPO()}/contents/${codificar(ro)}`, { method: 'PUT', body: JSON.stringify({
+      message: `Emparejamiento con el original: ${ruta.split('/').pop()}${resumen ? ` (${String(resumen).slice(0, 80)})` : ''}\n\nDesde el editor (${u.nombre} <${u.email}>).`,
+      content: Buffer.from(JSON.stringify(datos, null, 1) + '\n', 'utf8').toString('base64'), branch: RAMA(),
+      author: { name: u.nombre, email: u.email }, ...(a?.sha ? { sha: a.sha } : {}),
+    }) });
+    if (r.ok) return json({ sha: r.datos.content.sha });
+    if (r.status === 409 || r.status === 422) return error(409, 'Otra persona cambió el emparejamiento recién.');
+    return error(502, 'GitHub no aceptó el cambio.', { detalle: r.datos?.message });
   },
 
   'GET /api/comentarios': async (req) => {

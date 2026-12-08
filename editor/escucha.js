@@ -74,7 +74,7 @@ function ponerIdioma(id) {
 
 // ------------------------------------------------------------ texto (emparejar.js)
 const { bloques, armarUnidades: emparejar } = window.Emparejar;
-const armarUnidades = (texto, pares, tituloEn) => emparejar(texto, pares, tituloEn, E.cap + 1);
+const armarUnidades = (texto, pares, tituloEn) => emparejar(texto, pares, tituloEn, E.cap + 1, E.sinOriginalLista || []);
 const { plano } = window.Emparejar;
 
 // ------------------------------------------------------------ leer de a una o dos oraciones
@@ -849,7 +849,7 @@ async function abrirCapitulo(i, leerAlAbrir = false, idx = 0) {
   estado('Cargando el capítulo…');
   const ruta = E.caps[i].ruta;
   const [a, o] = await Promise.all([api(`/api/archivo?ruta=${encodeURIComponent(ruta)}`), api(`/api/original?ruta=${encodeURIComponent(ruta)}`).catch(() => ({ pares: [] }))]);
-  E.texto = a.texto; E.sha = a.sha; E.tituloEn = o.titulo || ''; E.pares = o.pares || [];
+  E.texto = a.texto; E.sha = a.sha; E.tituloEn = o.titulo || ''; E.pares = o.pares || []; E.sinOriginalLista = o.sinOriginal || [];
   E.sinOriginal = !E.pares.length;
   E.unidades = [];
   rearmar(typeof idx === 'object' && idx ? idx : { padre: idx || 0, parte: 0 });
