@@ -52,11 +52,11 @@
       if (!u.en && u.sinOriginal) return `<div class="or-par sin" data-i="${i}"><p class="or-es">${esc(recorte(es))}</p><p class="or-falta">(agregado en la traducción: no tiene original) <button class="link" data-acc="emparejar">cambiar</button></p></div>`;
       if (!u.en) return `<div class="or-par sin falta" data-i="${i}"><p class="or-es">${esc(recorte(es))}</p><p class="or-falta">(sin original emparejado)</p><div class="or-acc"><button data-acc="emparejar">Emparejar…</button></div></div>`;
       if (!u.es.length) return `<div class="or-par falta" data-i="${i}"><p class="or-es or-falta">(sin traducción)</p><p class="or-en" lang="en">${esc(u.en).replace(/\n/g, '<br>')}</p>` +
-        `<div class="or-acc"><button data-acc="insertar">Insertar en el texto para traducir</button></div></div>`;
+        `<div class="or-acc"><button data-acc="insertar">Insertar en el texto para traducir</button><button class="link" data-acc="separar">separar en dos</button></div></div>`;
       return `<div class="or-par${u.titulo ? ' tit' : ''}" data-i="${i}">` +
         `<p class="or-es">${esc(recorte(es))}</p>` +
         `<p class="or-en" lang="en">${esc(u.titulo ? u.en.replace(/^Chapter \d+\.\s*/, '') : u.en).replace(/\n/g, '<br>')}</p>` +
-        (u.titulo ? '' : '<div class="or-acc chico"><button class="link" data-acc="emparejar">cambiar emparejamiento</button></div>') + '</div>';
+        (u.titulo ? '' : '<div class="or-acc chico"><button class="link" data-acc="emparejar">cambiar emparejamiento</button><button class="link" data-acc="separar">separar el inglés en dos</button></div>') + '</div>';
     }).join('');
     // al abrir un capítulo el cursor queda al final del texto: se empieza por el principio
     if (nuevo && document.activeElement !== ta) ta.setSelectionRange(0, 0);
@@ -147,6 +147,7 @@
     const u = unidades[i]; if (!u) return;
     try {
       if (que === 'insertar') await insertar(u, i);
+      else if (que === 'separar') await separar(u);
       else await elegir(u, i);
     } catch (e) {
       if (e.status === 409) { datos = null; await cargar(); aviso('Otra persona cambió el emparejamiento recién: se recargó. Probá de nuevo.', 5000); }
@@ -221,6 +222,41 @@
           }
           await guardarPares(pares, sinOriginal, v === 'sin' ? 'párrafo sin original' : v === 'manual' ? 'inglés agregado a mano' : 'párrafo emparejado');
           cerrar(); aviso('Emparejamiento guardado.'); listo();
+        } catch (err) { cerrar(); mal(err); }
+      };
+      dlg.showModal();
+    });
+  }
+
+
+  // Separar un párrafo del original en dos (por ejemplo, un título que quedó pegado al párrafo
+  // anterior). La segunda parte queda como párrafo propio, sin traducción: después se empareja.
+  function separar(u) {
+    return new Promise((listo, mal) => {
+      const en = datos.pares[u.k]?.en || '';
+      let trozos = en.split(/\n[ \t]*\n/).filter((x) => x.trim());
+      if (trozos.length < 2) trozos = en.match(/[^.!?…]+[.!?…]+["”’)]*\s*|[^.!?…]+$/g)?.map((x) => x.trim()).filter(Boolean) || [en];
+      if (trozos.length < 2) { aviso('Este párrafo del original no se puede separar más.'); listo(); return; }
+      const dlg = document.createElement('dialog'); dlg.className = 'dlg ancho or-dlg';
+      dlg.innerHTML = `<div class="dlg-cab"><h2>¿Dónde se separa?</h2><button class="cerrar" data-cerrar aria-label="Cerrar">✕</button></div>
+        <p class="ayuda">Elegí dónde empieza la parte nueva. Queda como un párrafo aparte del original, y después lo emparejás con su traducción.</p>
+        <div class="or-opciones">${trozos.map((t, z) => (z === 0 ? `<p class="or-en" lang="en">${esc(t)}</p>`
+          : `<label class="or-opc"><input type="radio" name="or-corte" value="${z}"${z === trozos.length - 1 ? ' checked' : ''}><span><small>separar acá ↓</small><span class="or-en" lang="en">${esc(t)}</span></span></label>`)).join('')}</div>
+        <div class="dlg-pie"><span class="crece"></span><button data-cerrar>Cancelar</button><button class="primario" data-ok>Separar</button></div>`;
+      document.body.appendChild(dlg);
+      const cerrar = () => { dlg.close(); dlg.remove(); };
+      dlg.querySelectorAll('[data-cerrar]').forEach((b) => { b.onclick = () => { cerrar(); listo(); }; });
+      dlg.addEventListener('cancel', () => { dlg.remove(); listo(); });
+      dlg.querySelector('[data-ok]').onclick = async (e) => {
+        const z = +dlg.querySelector('input[name="or-corte"]:checked').value;
+        const sep = en.includes('\n\n') && trozos.length === en.split(/\n[ \t]*\n/).filter((x) => x.trim()).length ? '\n\n' : ' ';
+        e.target.disabled = true; e.target.textContent = 'Guardando…';
+        try {
+          const pares = datos.pares.map((p) => ({ ...p }));
+          pares[u.k] = { ...pares[u.k], en: trozos.slice(0, z).join(sep) };
+          pares.splice(u.k + 1, 0, { es: '', en: trozos.slice(z).join(sep) });
+          await guardarPares(pares, datos.sinOriginal || [], 'párrafo del original separado');
+          cerrar(); aviso('Listo: ahora emparejá la parte nueva con su traducción («Emparejar…»).', 5000); listo();
         } catch (err) { cerrar(); mal(err); }
       };
       dlg.showModal();
