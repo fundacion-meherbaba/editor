@@ -659,10 +659,71 @@ const NUMEROS = { uno: 1, un: 1, primero: 1, dos: 2, tres: 3, cuatro: 4, cinco: 
   catorce: 14, quince: 15, dieciseis: 16, diecisiete: 17, dieciocho: 18, diecinueve: 19, veinte: 20, veintiuno: 21, veintidos: 22, veintitres: 23, veinticuatro: 24, veinticinco: 25 };
 const PARAR = /^(pausa|pausar|pausa por favor|alto|stop|deten(er|te)|basta|espera|esperá|silencio|para|pará|frena|frená)$/;
 
+// ------------------------------------------------------------ buscar por voz
+// «buscar Nasik», «buscar la carta de Gustadji»: busca en el castellano y en el inglés del capítulo;
+// si no está, en el resto del libro y ofrece ir. «otro resultado» pasa al siguiente.
+const palabrasDe = (q) => sinTildes(q).split(' ').filter((w) => w.length > 2 || /^\d+$/.test(w));
+function coincide(texto, ws) { const t = ' ' + sinTildes(texto) + ' '; return ws.length && ws.every((w) => t.includes(w)); }
+async function irAResultado(i, msg) {
+  callar();
+  E.idx = i; E.fase = null; E.frase = 0; mostrarUnidad();
+  E.modo = 'pausa'; actualizarBotones();
+  await decir(msg);
+  leer();
+}
+async function buscar(q) {
+  const ws = palabrasDe(q);
+  if (!ws.length) { decir('¿Qué busco? Decí, por ejemplo: buscar Nasik.'); return; }
+  callar();
+  const hits = [];
+  E.unidades.forEach((u, i) => { if (coincide(u.es.map((b) => b.t).join(' ') + ' ' + (u.en || ''), ws)) hits.push(i); });
+  if (hits.length) {
+    // desde donde se está, hacia adelante (y si no, desde el principio)
+    let k = hits.findIndex((i) => i > E.idx); if (k < 0) k = 0;
+    E.busqueda = { q, ws, hits, k };
+    const u = E.unidades[hits[k]];
+    irAResultado(hits[k], `Párrafo ${u.padre + 1}.${hits.length > 1 ? ` Resultado ${k + 1} de ${hits.length}; para el próximo, decí «otro resultado».` : ''}`);
+    return;
+  }
+  estado(`Buscando «${q}» en el libro…`);
+  try {
+    if (!E.textoLibro || E.textoLibro.libro !== E.libro) E.textoLibro = { libro: E.libro, caps: await api(`/api/texto-libro?id=${encodeURIComponent(E.libro)}`) };
+    const c = E.caps.findIndex((cap, i) => i !== E.cap && coincide(E.textoLibro.caps.find((x) => x.ruta === cap.ruta)?.texto || '', ws));
+    if (c < 0) { E.irPendiente = null; decir(`No encontré «${q}» en este libro.`); return; }
+    E.irPendiente = { cap: c, q };
+    decir(`No está en este capítulo. Está en el capítulo ${c + 1}, ${E.caps[c].titulo}. Para ir, decí «ir».`);
+  } catch (e) { decir('No pude buscar en el libro: ' + e.message); }
+}
+function otroResultado() {
+  const b = E.busqueda;
+  if (!b?.hits.length) { decir('No hay una búsqueda en curso. Decí «buscar» y la palabra.'); return; }
+  b.k = (b.k + 1) % b.hits.length;
+  const u = E.unidades[b.hits[b.k]];
+  irAResultado(b.hits[b.k], `Párrafo ${u.padre + 1}. Resultado ${b.k + 1} de ${b.hits.length}.`);
+}
+async function irPendiente() {
+  const p = E.irPendiente; if (!p) return false;
+  E.irPendiente = null;
+  await abrirCapitulo(p.cap, false);
+  buscar(p.q);
+  return true;
+}
+function irAParrafoNumero(n) {
+  const i = E.unidades.findIndex((u) => u.padre === n - 1);
+  if (i < 0) { decir(`Este capítulo tiene ${E.base.length} párrafos.`); return; }
+  irA(i);
+}
+
 function comando(t) {
   const c = sinTildes(t);
   if (!c) return false;
   if (PARAR.test(c)) { pausar(); return true; }
+  const qb = c.match(/^(?:buscar|busca|busca me|buscame|encontrar|encontra|encontrame|donde dice|donde habla de|ir a donde dice|anda a donde dice)\s+(.+)$/);
+  if (qb) { buscar(qb[1].replace(/^(la palabra|la frase|el nombre|la parte de|la parte donde dice|donde dice)\s+/, '')); return true; }
+  if (/^(otro resultado|siguiente resultado|proximo resultado|buscar otra vez|seguir buscando|otro)$/.test(c)) { otroResultado(); return true; }
+  if (E.irPendiente && /^(ir|si|vamos|dale ir|ir ahi|anda|anda ahi)$/.test(c)) { irPendiente(); return true; }
+  const mp = c.match(/^(?:ir al |anda al |al )?parrafo (\d+|\w+)$/);
+  if (mp) { const n = +mp[1] || NUMEROS[mp[1]]; if (n) { irAParrafoNumero(n); return true; } }
   if (/^(seguir|segui|sigue|continuar|continua|continuemos|dale|adelante|empezar|empeza|comenzar|leer|lee)$/.test(c)) { seguir(); return true; }
   if (/^(siguiente parrafo|proximo parrafo|parrafo siguiente)$/.test(c)) { irParrafo(1); return true; }
   if (/^(parrafo anterior)$/.test(c)) { irParrafo(-1); return true; }
@@ -790,7 +851,7 @@ function activarMicrofono(si) {
 
 async function ayudaEnVoz() {
   callar(); E.modo = 'pausa'; actualizarBotones();
-  await decir('Podés decir: pausa. Seguir. Siguiente. Anterior. Repetir. Inglés. Castellano. Comentar, y al terminar, listo. Dónde estoy. Más lento o más rápido. Capítulo siguiente, o capítulo y un número.');
+  await decir('Podés decir: pausa. Seguir. Siguiente. Anterior. Repetir. Inglés. Castellano. Comentar, y al terminar, listo. Dónde estoy. Más lento o más rápido. Capítulo siguiente, o capítulo y un número. Buscar y una palabra, y después, otro resultado. Párrafo y un número.');
 }
 
 function velocidad(d) {
