@@ -95,3 +95,9 @@ kbd { border: 1px solid var(--borde); border-radius: 5px; padding: 0 6px; font-s
 .corregir-caja { font-size: 18px; font-weight: 600; padding: 8px 14px; border-radius: 10px; border: 2px solid var(--acento); background: var(--fondo); }
 .leer-de { display: flex; align-items: center; gap: 10px; font-size: 19px; margin: 0 0 12px; }
 .leer-de select { font-size: 19px; padding: 6px 8px; border-radius: 8px; border: 2px solid var(--borde); background: var(--panel); }
+
+.notas-es { margin-top: 12px; padding-top: 8px; border-top: 1px dashed var(--borde); font-size: calc(var(--letra) * 0.72); }
+.notas-es h3 { margin: 0 0 4px; font-size: 0.85em; color: var(--tenue); text-transform: uppercase; letter-spacing: .05em; }
+.notas-es p { margin: 4px 0; }
+.notas-es small { color: var(--tenue); }
+#edicion-notas textarea { display: block; width: 100%; font-size: 20px; padding: 8px; border-radius: 10px; border: 2px solid var(--borde); background: var(--fondo); margin-top: 4px; }

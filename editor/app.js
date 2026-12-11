@@ -569,7 +569,7 @@ function tipoDeMarca(m) {
   if (/^\d+\.\s/.test(marca)) return { tipo: 'lista' };
   if (/^!\[/.test(marca)) return { tipo: 'imagen', clase: marca.match(/\{\.([\w-]+)\}/)?.[1] || 'tabla' };
   if (/^\*[^*]/.test(marca)) return { tipo: 'cursiva' };
-  if (/\[\^\d+\]/.test(marca)) return { tipo: 'nota' };
+  if (/\[\^[\w-]+\]/.test(marca)) return { tipo: 'nota', fuente: /\[\^f/.test(marca) };
   return null;
 }
 
@@ -660,8 +660,9 @@ function aplicar(t) {
     const ta = $('src'); const a = ta.selectionStart, b = ta.selectionEnd; const s = v.slice(a, b) || 'texto';
     reemplazar(a, b, `*${s}*`, a + 1, a + 1 + s.length);
   } else if (t.tipo === 'nota') {
-    const usados = [...v.matchAll(/\[\^(\d+)\]/g)].map((m) => +m[1]);
-    const n = (usados.length ? Math.max(...usados) : 0) + 1;
+    const pre = t.fuente ? 'f' : '';
+    const usados = [...v.matchAll(t.fuente ? /\[\^f(\d+)\]/g : /\[\^(\d+)\]/g)].map((m) => +m[1]);
+    const n = pre + ((usados.length ? Math.max(...usados) : 0) + 1);
     const ta = $('src'); const b = ta.selectionEnd;
     reemplazar(b, b, `[^${n}]`);
     const fin = $('src').value.length; const nota = `Texto de la nota ${n}`;
@@ -708,7 +709,12 @@ const Notas = (() => {
     if ($('src').readOnly) { aviso('Estás viendo una versión anterior.'); return; }
     const v = $('src').value; const d = id ? defDe(v, id) : null;
     actual = { id, pos };
-    $('nota-titulo').textContent = id ? 'Editar nota al pie' : 'Nueva nota al pie';
+    const fuente = id ? /^f/.test(id) : $('nota-tipo').value === 'fuente';
+    $('nota-tipo-fila').hidden = !!id;
+    $('nota-titulo').textContent = id ? (fuente ? 'Editar nota de fuente' : 'Editar nota al pie') : 'Nueva nota';
+    $('nota-ayuda').textContent = fuente
+      ? 'Notas de fuente (Discursos, Lord Meher…): en el libro van todas juntas al final, en «Notas», agrupadas por capítulo.'
+      : 'Nota del traductor o del editor: va al pie de la misma página en el PDF.';
     $('nota-quitar').hidden = !id;
     campo.value = d ? d.txt : '';
     dlg.showModal(); campo.focus();
@@ -725,8 +731,9 @@ const Notas = (() => {
       const d = defDe(v, actual.id);
       if (d) reemplazar(d.txtIni, d.fin, txt); else reemplazar(v.length, v.length, `${v.endsWith('\n') ? '' : '\n'}\n[^${actual.id}]: ${txt}`);
     } else {
-      const usados = [...v.matchAll(/\[\^(\d+)\]/g)].map((m) => +m[1]);
-      const id = String((usados.length ? Math.max(...usados) : 0) + 1);
+      const fuente = $('nota-tipo').value === 'fuente';
+      const usados = [...v.matchAll(fuente ? /\[\^f(\d+)\]/g : /\[\^(\d+)\]/g)].map((m) => +m[1]);
+      const id = (fuente ? 'f' : '') + ((usados.length ? Math.max(...usados) : 0) + 1);
       // primero la definición (más abajo en el texto) y después la marca, así las posiciones no se corren
       const defs = [...v.matchAll(/^\[\^[^\]\s]+\]:.*$/gm)];
       if (defs.length) { const u = defs[defs.length - 1]; const f = u.index + u[0].length; reemplazar(f, f, `\n[^${id}]: ${txt}`); }
@@ -745,6 +752,7 @@ const Notas = (() => {
     dlg.close();
   };
   $('b-nota').onclick = desdeCursor;
+  $('nota-tipo').onchange = () => { if (actual && !actual.id) abrir(null, actual.pos); };
   $('nota-guardar').onclick = guardar; $('nota-quitar').onclick = quitar;
   campo.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); guardar(); } });
   document.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === 'n') { e.preventDefault(); desdeCursor(); } });
@@ -957,6 +965,7 @@ body{margin:0;padding:16px 12px 60px}
 .pie-vista{font:11px system-ui,sans-serif;color:#777;text-align:center;margin-top:16px}
 .ref-nota{font-size:.7em;line-height:0}
 .ref-nota,.notas-pie p{cursor:pointer}
+.notas-pie p.fuente{color:#3b5b7a}.notas-pie p.fuente span::after{content:" fuente";font:9px system-ui,sans-serif;color:#7a8ea3;margin-left:2px}sup.ref-nota.fuente{color:#3b5b7a}
 .notas-pie{margin:.8em 0 1.2em;padding-top:.4em;border-top:.4pt solid #000;width:40%;font-size:8pt;line-height:10.2pt}
 .notas-pie p{text-indent:0;margin:0 0 .3em}`;
 
@@ -1056,8 +1065,8 @@ const CLASES_CON_RENGLONES = () => new Set((estado.libro.ficha.etiquetas || []).
 const marcarLinea = (html, n) => (n == null ? html : html.replace(/^<(\w+)/, `<$1 data-l="${n}"`));
 
 function aHtml(texto) {
-  const notas = {}; const orden = [];
-  texto = texto.replace(/^\[\^(\d+)\]:\s*(.*)$/gm, (m, id, t) => { notas[id] = t; return ''; });
+  const notas = {}; const ordenF = [], ordenN = []; const SIMB = ['*', '†', '‡', '§', '**', '††', '‡‡', '§§']; const hayF = /\[\^f[\w-]*\]/.test(texto);
+  texto = texto.replace(/^\[\^([\w-]+)\]:\s*(.*)$/gm, (m, id, t) => { notas[id] = t; return ''; });
   const L = texto.replace(/\r/g, '').split('\n');
   const conocidas = CLASES_CONOCIDAS();
   const renglones = CLASES_CON_RENGLONES();
@@ -1083,8 +1092,14 @@ function aHtml(texto) {
   let marca = 0;
   const volcar = () => {
     let nuevo = h.slice(marca); const aqui = [];
-    nuevo = nuevo.replace(/\[\^(\d+)\]/g, (m, id) => { if (!orden.includes(id)) orden.push(id); if (!aqui.includes(id)) aqui.push(id); return `<sup class="ref-nota" data-nota="${esc(id)}">${orden.indexOf(id) + 1}</sup>`; });
-    if (aqui.length) nuevo += `<div class="notas-pie">${aqui.map((id) => `<p data-nota="${esc(id)}"><span>${orden.indexOf(id) + 1}.</span> ${inline(notas[id] || '(falta el texto de esta nota)')}</p>`).join('')}</div>`;
+    // notas de fuente ([^f1]: van al final del libro) numeradas 1, 2…; las del traductor, con *, †, ‡…
+    const num = (id) => (/^f/.test(id) ? String(ordenF.indexOf(id) + 1) : !hayF ? String(ordenN.indexOf(id) + 1) : SIMB[ordenN.indexOf(id)] || `*${ordenN.indexOf(id) + 1}`);
+    nuevo = nuevo.replace(/\[\^([\w-]+)\]/g, (m, id) => {
+      const lista = /^f/.test(id) ? ordenF : ordenN;
+      if (!lista.includes(id)) lista.push(id); if (!aqui.includes(id)) aqui.push(id);
+      return `<sup class="ref-nota${/^f/.test(id) ? ' fuente' : ''}" data-nota="${esc(id)}">${num(id)}</sup>`;
+    });
+    if (aqui.length) nuevo += `<div class="notas-pie">${aqui.map((id) => `<p data-nota="${esc(id)}"${/^f/.test(id) ? ' class="fuente" title="Nota de fuente: en el libro va al final, en «Notas»"' : ''}><span>${num(id)}.</span> ${inline(notas[id] || '(falta el texto de esta nota)')}</p>`).join('')}</div>`;
     h = h.slice(0, marca) + nuevo; marca = h.length;
   };
   for (let i = 0; i < L.length; i++) {

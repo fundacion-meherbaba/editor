@@ -6,7 +6,7 @@
 (() => {
   const plano = (md) => md
     .replace(/^:::.*$/gm, '').replace(/^#{1,4}\s+/gm, '').replace(/\s*\{[^}]*\}\s*$/gm, '')
-    .replace(/!\[([^\]]*)\]\([^)]*\)(\{[^}]*\})?/g, 'Foto: $1').replace(/\[\^\d+\]/g, '')
+    .replace(/!\[([^\]]*)\]\([^)]*\)(\{[^}]*\})?/g, 'Foto: $1').replace(/\[\^[^\]\s]+\]/g, '')
     .replace(/^>\s?/gm, '').replace(/\*+/g, '').replace(/\\(.)/g, '$1')
     .replace(/[ \t]+/g, ' ').replace(/\n{2,}/g, '\n').trim();
 
@@ -29,7 +29,7 @@
       p = p.replace(/[\n\r]+$/, ''); fin = ini + p.length;
       if (!p.trim()) continue;
       const clase = p.match(/^:::\s*([\p{L}\w-]+)/u)?.[1];
-      if (clase === 'nota-interna' || /^\[\^\d+\]:/.test(p)) continue;
+      if (clase === 'nota-interna' || /^\[\^[^\]\s]+\]:/.test(p)) continue;
       const tipo = /^# /.test(p) ? 'titulo' : /^#{2,4}\s/.test(p) ? 'seccion' : clase || 'parrafo';
       out.push({ md: p, tipo, t: plano(p), ini, fin });
     }

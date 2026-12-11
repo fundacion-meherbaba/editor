@@ -141,7 +141,9 @@
 
 <dialog id="dlg-nota" class="dlg">
   <div class="dlg-cab"><h2 id="nota-titulo">Nota al pie</h2><button class="cerrar" data-cerrar aria-label="Cerrar">✕</button></div>
-  <p class="ayuda">Escribí el texto de la nota. Va al pie de la misma página en el PDF y se numera sola. Podés usar *cursiva* entre asteriscos.</p>
+  <label id="nota-tipo-fila" class="campo-bloque">Tipo de nota
+    <select id="nota-tipo"><option value="pie">Nota al pie (del traductor o del editor): al pie de la página</option><option value="fuente">Nota de fuente (Discursos, Lord Meher…): al final del libro</option></select></label>
+  <p class="ayuda"><span id="nota-ayuda">Va al pie de la misma página en el PDF.</span> Se numera sola. Podés usar *cursiva* entre asteriscos.</p>
   <textarea id="nota-texto" rows="6" aria-label="Texto de la nota al pie" class="nota-campo"></textarea>
   <div class="dlg-pie"><button id="nota-quitar" class="peligro" hidden>Quitar la nota</button><span class="crece"></span><button data-cerrar>Cancelar</button><button id="nota-guardar" class="primario">Aceptar</button></div>
 </dialog>

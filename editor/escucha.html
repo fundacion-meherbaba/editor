@@ -46,6 +46,7 @@
         <div class="caja-cab"><h2>Traducción</h2>
           <button id="b-corregir-caja" class="corregir-caja" type="button">✏️ Corregir este texto</button></div>
         <p id="txt-es"></p>
+        <div id="notas-es" class="notas-es" hidden></div>
       </section>
     </article>
 
@@ -65,6 +66,7 @@
       <h2>Corregir la traducción</h2>
       <label class="escribir" for="edicion-texto">Cambiá el texto en castellano con el teclado. Los asteriscos marcan la cursiva (*así*) y [^12] es una nota al pie: dejalos como están.</label>
       <textarea id="edicion-texto" rows="6"></textarea>
+      <div id="edicion-notas" hidden></div>
       <div class="fila">
         <button id="b-ed-guardar" class="grande primario">Guardar corrección</button>
         <button id="b-ed-escuchar" class="grande">🔊 Escuchar cómo queda</button>
@@ -95,6 +97,7 @@
         <dt>«corregir texto»</dt><dd>abre el texto en castellano para cambiarlo con el teclado</dd>
         <dt>«de a una oración» / «de a dos oraciones» / «párrafos completos»</dt><dd>cambia cuánto se lee cada vez</dd>
         <dt>«párrafo siguiente» / «párrafo anterior»</dt><dd>salta de párrafo aunque se lea de a oraciones</dd>
+        <dt>«notas»</dt><dd>lee las notas del párrafo (también se ven debajo de la traducción)</dd>
         <dt>«comentar»</dt><dd>dictás tu corrección o sugerencia; al terminar, decí «listo». Después: «guardar», «de nuevo» o «cancelar»</dd>
         <dt>«buscar» y una palabra o frase (por ejemplo, «buscar Nasik»)</dt><dd>va al párrafo donde aparece, en castellano o en inglés; si no está en el capítulo, dice en cuál está y con «ir» va ahí</dd>
         <dt>«otro resultado»</dt><dd>pasa al siguiente lugar donde aparece lo buscado</dd>
@@ -159,6 +162,7 @@
           <option value="claro">Letra negra sobre fondo claro</option>
         </select></label>
       <label class="check"><input id="aj-mostrar-en" type="checkbox"> Mostrar el texto en inglés en pantalla</label>
+      <label class="check"><input id="aj-leer-notas" type="checkbox"> Leer las notas después de la traducción</label>
     </details>
   </main>
 </div>

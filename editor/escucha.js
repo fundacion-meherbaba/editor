@@ -45,7 +45,7 @@ async function mostrarEntrada(msg = '') {
 }
 
 // ------------------------------------------------------------ estado
-const AJ_DEF = { orden: 'en-es', avance: 'auto', velEs: 1, velEn: 1, vozEs: '', vozEn: '', motor: 'google', gVozEs: '', gVozEn: '', letra: 28, tema: 'auto', pausaEn: 1.5, pausaEs: 4, instrucciones: 'primeras', vecesDictado: 0, mostrarEn: true, unidad: 'parrafo', idioma: 'es' };
+const AJ_DEF = { orden: 'en-es', avance: 'auto', velEs: 1, velEn: 1, vozEs: '', vozEn: '', motor: 'google', gVozEs: '', gVozEn: '', letra: 28, tema: 'auto', pausaEn: 1.5, pausaEs: 4, instrucciones: 'primeras', vecesDictado: 0, mostrarEn: true, unidad: 'parrafo', idioma: 'es', leerNotas: false };
 const E = {
   usuario: null, libros: [], libro: null, caps: [], cap: -1,
   texto: '', sha: '', base: [], pares: [], unidades: [], idx: 0, tituloEn: '',
@@ -415,9 +415,53 @@ function mostrarUnidad() {
   if (u && !u.es.length) $('txt-es').innerHTML = `<span class="vacio">${T('(este párrafo del original no tiene traducción)')}</span>`;
   $('caja-en').hidden = !E.aj.mostrarEn;
   $('b-corregir-caja').hidden = !(u && u.es.length);
+  pintarNotas(u);
   $('posicion').textContent = textoPosicion();
   guardado.set(`escucha:${E.libro}`, { cap: E.caps[E.cap]?.ruta, par: u?.padre ?? 0, parte: u?.parte ?? 0 });
 }
+// ------------------------------------------------------------ notas de la unidad
+// Las notas del párrafo ([^f3] = de fuente, van al final del libro; [^2] = al pie de la página):
+// se muestran debajo de la traducción, se leen con «notas» y se corrigen en «Corregir el texto».
+const escRe = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function defNota(texto, id) {
+  const m = new RegExp(`^\\[\\^${escRe(id)}\\]:[ \\t]*(.*)$`, 'm').exec(texto);
+  return m ? { ini: m.index + m[0].length - m[1].length, fin: m.index + m[0].length, txt: m[1] } : null;
+}
+function notasDe(u) {
+  if (!u?.es.length) return [];
+  const ids = []; u.es.forEach((b) => { for (const m of b.md.matchAll(/\[\^([^\]\s]+)\](?!:)/g)) if (!ids.includes(m[1])) ids.push(m[1]); });
+  const todasF = [], todasN = [];
+  for (const m of E.texto.matchAll(/\[\^([^\]\s]+)\](?!:)/g)) { const l = /^f/.test(m[1]) ? todasF : todasN; if (!l.includes(m[1])) l.push(m[1]); }
+  return ids.map((id) => {
+    const fuente = /^f/.test(id);
+    return { id, fuente, num: (fuente ? todasF : todasN).indexOf(id) + 1, txt: defNota(E.texto, id)?.txt || '' };
+  });
+}
+const enIngles = (t) => /\b(the|of|and|Ibid|Discourses|Edition|See|Cf)\b/.test(t) && !/[áéíóúñ¿¡]/i.test(t);
+function pintarNotas(u) {
+  const ns = notasDe(u); const c = $('notas-es'); c.hidden = !ns.length; c.innerHTML = '';
+  if (!ns.length) return;
+  const h = document.createElement('h3'); h.textContent = T('Notas'); c.appendChild(h);
+  ns.forEach((n) => {
+    const p = document.createElement('p'); if (n.fuente) p.className = 'fuente';
+    const b = document.createElement('b'); b.textContent = `${n.fuente ? '' : '*'}${n.num}. `;
+    const t = document.createElement('span'); t.textContent = n.txt.replace(/\*/g, '') || T('(falta el texto de esta nota)');
+    if (enIngles(n.txt)) t.lang = 'en';
+    const k = document.createElement('small'); k.textContent = n.fuente ? T(' (fuente: va al final del libro)') : T(' (al pie de la página)');
+    p.append(b, t, k); c.appendChild(p);
+  });
+}
+async function leerNotas(u, siempre = false) {
+  const ns = notasDe(u);
+  if (!ns.length) { if (siempre) await decir('Este párrafo no tiene notas.'); return true; }
+  for (const n of ns) {
+    if (!(await hablar(`Nota ${n.num}.`, 'es'))) return false;
+    const txt = n.txt.replace(/\*/g, '');
+    if (txt && !(await hablar(txt, enIngles(txt) ? 'en' : 'es'))) return false;
+  }
+  return true;
+}
+
 function textoPosicion() {
   const u = E.unidades[E.idx]; if (!E.caps[E.cap] || !u) return '';
   const en = E.aj.idioma === 'en';
@@ -450,6 +494,7 @@ async function leer({ solo = null, desdeFase = null, desdeFrase = 0, reanudar = 
     const termino = await hablar(textoDe(u, f), f, { desde: retomar ? desdeFrase : 0, reanudar: retomar && reanudar, alAvanzar: (i) => { E.frase = i; } });
     desdeFrase = 0; reanudar = false;
     if (!termino || E.modo !== 'leyendo' || E.idx !== idxInicio) return;   // pausado o movido
+    if (f === 'es' && E.aj.leerNotas && !solo) { if (!(await leerNotas(u)) || E.modo !== 'leyendo' || E.idx !== idxInicio) return; }
     if (k < fases.length - 1 && !(await esperar(E.aj.pausaEn, idxInicio))) return;
   }
   marcarIdioma(null); E.fase = null; E.frase = 0; E.terminada = true;
@@ -600,6 +645,15 @@ function empezarEdicion() {
   E.modo = 'editando'; actualizarBotones();
   $('dictado').hidden = true; $('edicion').hidden = false;
   const ta = $('edicion-texto'); ta.value = E.edicion.original;
+  E.edicion.notas = notasDe(u);
+  const cn = $('edicion-notas'); cn.innerHTML = ''; cn.hidden = !E.edicion.notas.length;
+  E.edicion.notas.forEach((n, i) => {
+    const l = document.createElement('label'); l.className = 'escribir';
+    l.textContent = `${T('Nota')} ${n.fuente ? '' : '*'}${n.num}${n.fuente ? T(' (fuente)') : ''}`;
+    const x = document.createElement('textarea'); x.rows = 2; x.value = n.txt; x.dataset.i = i; x.className = 'nota-ed';
+    if (enIngles(n.txt)) x.lang = 'en';
+    l.appendChild(x); cn.appendChild(l);
+  });
   ta.rows = Math.min(14, Math.max(4, Math.ceil(ta.value.length / 60)));
   $('edicion').scrollIntoView({ block: 'nearest' });
   ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
@@ -614,7 +668,9 @@ async function guardarEdicion() {
   if (!E.edicion) return;
   callar();
   const nuevo = $('edicion-texto').value.replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim();
-  if (nuevo === E.edicion.original.trim()) { cerrarEdicion(); estado('No hubo cambios.'); return; }
+  const notasNuevas = [...document.querySelectorAll('#edicion-notas .nota-ed')].map((x) => ({ id: E.edicion.notas[+x.dataset.i].id, txt: x.value.replace(/\s*\n\s*/g, ' ').trim(), antes: E.edicion.notas[+x.dataset.i].txt }));
+  const cambianNotas = notasNuevas.filter((n) => n.txt !== n.antes.trim());
+  if (nuevo === E.edicion.original.trim() && !cambianNotas.length) { cerrarEdicion(); estado('No hubo cambios.'); return; }
   if (!nuevo) { await decir('El texto quedó vacío. Escribí algo o tocá «Cancelar».'); return; }
   const ruta = E.caps[E.cap].ruta;
   estado('Guardando…');
@@ -625,7 +681,11 @@ async function guardarEdicion() {
       if (p < 0) { await decir('Alguien cambió este mismo texto mientras lo corregías. Copiá tu versión, tocá «Cancelar» y volvé a abrirlo.'); return; }
       ini = p; fin = p + original.length;
     }
-    const texto = E.texto.slice(0, ini) + nuevo + E.texto.slice(fin);
+    let texto = E.texto.slice(0, ini) + nuevo + E.texto.slice(fin);
+    for (const n of cambianNotas) {
+      const d = defNota(texto, n.id);
+      texto = d ? texto.slice(0, d.ini) + n.txt + texto.slice(d.fin) : `${texto.replace(/\s*$/, '')}\n\n[^${n.id}]: ${n.txt}\n`;
+    }
     try {
       const r = await api('/api/archivo', { metodo: 'PUT', cuerpo: { ruta, texto, sha: E.sha, mensaje: `Corrección desde el modo escucha en ${ruta.split('/').pop()}` } });
       E.texto = texto; E.sha = r.sha;
@@ -729,6 +789,7 @@ function comando(t) {
   if (/^(parrafo anterior)$/.test(c)) { irParrafo(-1); return true; }
   if (/^(siguiente|proximo|el siguiente|el proximo|siguiente oracion|proxima oracion)$/.test(c)) { irA(E.idx + 1); return true; }
   if (/^(anterior|atras|volver|el anterior|oracion anterior|volver atras)$/.test(c)) { irA(E.idx - 1); return true; }
+  if (/^(notas|nota|leer las notas|leer la nota|las notas|leer notas)$/.test(c)) { callar(); leerNotas(E.unidades[E.idx], true); return true; }
   if (/^(editar|editar texto|editar el texto|corregir texto|corregir el texto|cambiar el texto|escribir)$/.test(c)) { empezarEdicion(); return true; }
   if (/^(de a una oracion|una oracion|oracion por oracion|de a una)$/.test(c)) { cambiarUnidad('1'); return true; }
   if (/^(de a dos oraciones|dos oraciones|de a dos)$/.test(c)) { cambiarUnidad('2'); return true; }
@@ -978,7 +1039,7 @@ function pintarAjustes() {
   $('aj-vel-es').value = E.aj.velEs; $('out-vel-es').textContent = `${E.aj.velEs}×`;
   $('aj-vel-en').value = E.aj.velEn; $('out-vel-en').textContent = `${E.aj.velEn}×`;
   $('aj-letra').value = E.aj.letra; $('out-letra').textContent = `${E.aj.letra} px`;
-  $('aj-tema').value = E.aj.tema; $('aj-mostrar-en').checked = E.aj.mostrarEn;
+  $('aj-tema').value = E.aj.tema; $('aj-mostrar-en').checked = E.aj.mostrarEn; $('aj-leer-notas').checked = E.aj.leerNotas;
   $('aj-pausa-en').value = E.aj.pausaEn; $('out-pausa-en').textContent = `${E.aj.pausaEn} s`;
   $('aj-pausa-es').value = E.aj.pausaEs; $('out-pausa-es').textContent = `${E.aj.pausaEs} s`;
   $('aj-instrucciones').value = E.aj.instrucciones;
@@ -992,7 +1053,7 @@ function aplicarAjustes() {
 }
 const enlazar = (id, clave, conv = (x) => x) => $(id).addEventListener('input', (e) => { E.aj[clave] = conv(e.target.type === 'checkbox' ? e.target.checked : e.target.value); guardarAjustes(); aplicarAjustes(); });
 enlazar('aj-orden', 'orden'); enlazar('aj-avance', 'avance'); enlazar('aj-vel-es', 'velEs', Number); enlazar('aj-vel-en', 'velEn', Number);
-enlazar('aj-letra', 'letra', Number); enlazar('aj-tema', 'tema'); enlazar('aj-mostrar-en', 'mostrarEn');
+enlazar('aj-letra', 'letra', Number); enlazar('aj-tema', 'tema'); enlazar('aj-mostrar-en', 'mostrarEn'); enlazar('aj-leer-notas', 'leerNotas');
 enlazar('aj-pausa-en', 'pausaEn', Number); enlazar('aj-pausa-es', 'pausaEs', Number);
 enlazar('aj-instrucciones', 'instrucciones', (v) => { E.aj.vecesDictado = 0; return v; });
 matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', () => { if (E.aj.tema === 'auto') aplicarAjustes(); });
